@@ -1,7 +1,12 @@
 import Darwin
 import Foundation
 
-struct SystemStats: Equatable { var cpu = 0.0, mem = 0.0, down = 0.0, up = 0.0 }
+struct SystemStats: Equatable {
+    var cpu = 0.0, mem = 0.0, down = 0.0, up = 0.0
+    /// 읽을 수 없으면 nil (배터리가 없는 Mac 등)
+    var gpu: Double?, disk: Double?, battery: Double?
+    var charging = false, read = 0.0, write = 0.0, swap = 0.0, uptime = 0.0, heat = 0
+}
 
 /// 조회에 실패한 이유
 enum Failure: Error, Equatable {
@@ -71,12 +76,35 @@ final class SystemSampler {
     private var lastTime: TimeInterval?
     private let host = mach_host_self()
 
+    private var lastDisk: (read: Double, write: Double, at: TimeInterval)?
+    private var diskUsed: (value: Double?, at: TimeInterval)?
+
+    /// 고른 항목만 잰다. CPU는 캐릭터가 쓰므로 항상 잰다.
     /// network가 false면 외부 도구를 실행하지 않고 지난 속도를 그대로 쓴다.
-    func sample(network measure: Bool = true) -> SystemStats {
+    func sample(_ items: Set<StatItem> = Set(StatItem.allCases), network measure: Bool = true) -> SystemStats {
         var s = SystemStats()
-        s.cpu = cpu(); s.mem = memory()
-        if measure { rate = network() }
-        (s.down, s.up) = rate
+        let t = ProcessInfo.processInfo.systemUptime
+        s.cpu = cpu()
+        if items.contains(.mem) { s.mem = memory() }
+        if items.contains(.down) || items.contains(.up) {
+            if measure { rate = network() }
+            (s.down, s.up) = rate
+        }
+        if items.contains(.gpu) { s.gpu = Hardware.gpu() }
+        if items.contains(.disk) {
+            if diskUsed.map({ t - $0.at >= 60 }) ?? true { diskUsed = (Hardware.diskUsed(), t) } // 느려서 1분에 한 번만
+            s.disk = diskUsed?.value
+        }
+        if items.contains(.read) || items.contains(.write) {
+            let b = Hardware.diskBytes()
+            // 외장 디스크를 빼면 합계가 줄 수 있다.
+            if let l = lastDisk, t > l.at { s.read = max(0, b.read - l.read) / (t - l.at); s.write = max(0, b.write - l.write) / (t - l.at) }
+            lastDisk = (b.read, b.write, t)
+        }
+        if items.contains(.swap) { s.swap = Hardware.swapUsed() }
+        if items.contains(.battery), let b = Hardware.battery() { s.battery = b.level; s.charging = b.charging }
+        if items.contains(.heat) { s.heat = ProcessInfo.processInfo.thermalState.rawValue }
+        if items.contains(.uptime) { s.uptime = Hardware.uptime() }
         return s
     }
 

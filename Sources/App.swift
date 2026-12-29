@@ -189,11 +189,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func refreshStats() {
         // 네트워크 측정은 외부 도구를 실행하므로, 쉬는 동안은 절반만 한다.
+        let items = Set(state.items.compactMap { $0 })
         let now = Date(), network = now >= nextNetwork || nextNetwork > now + 4
         if network { nextNetwork = now + (resting ? 3.9 : 1.9) }
         statsQueue.async {
-            let s = self.sampler.sample(network: network)
-            DispatchQueue.main.async { self.state.stats = s; self.state.mood.update(cpu: s.cpu) }
+            let s = self.sampler.sample(items, network: network)
+            DispatchQueue.main.async { self.state.stats = s; self.state.mood.update(cpu: s.cpu); self.settings?.model.changed() }
         }
     }
 

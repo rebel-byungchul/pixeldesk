@@ -51,6 +51,12 @@ extension App {
     }
 
     func setScreen(_ name: String?) { Placement.screen = name; place(); changed() }
+    func setTwelveHour(_ on: Bool) { UserDefaults.standard.set(on, forKey: "twelveHour"); state.twelveHour = on; changed() }
+    func setItem(_ item: StatItem?, at i: Int) {
+        state.items = StatItem.choose(item, at: i, in: state.items)
+        StatItem.chosen = state.items
+        nextNetwork = .distantPast; refreshStats(); changed()
+    }
     func setWalker(_ w: Walker) { Walker.selected = w; state.walker = w; changed() }
 
     // MARK: 계정

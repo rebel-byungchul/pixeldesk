@@ -81,7 +81,7 @@ private final class Tabs: NSTabViewController {
 }
 
 final class SettingsWindow: NSObject, NSWindowDelegate {
-    enum Tab: Int, CaseIterable { case general, accounts, character, about }
+    enum Tab: Int, CaseIterable { case general, widget, accounts, character, about }
 
     let model: SettingsModel, window: NSWindow
     private let tabs = Tabs(), onClose: () -> Void
@@ -94,6 +94,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             let c: NSViewController, title: String, icon: String, height: CGFloat
             switch t {
             case .general: c = NSHostingController(rootView: GeneralTab(m: model)); title = tr("General", "일반"); icon = "gearshape"; height = 240
+            case .widget: c = NSHostingController(rootView: WidgetTab(m: model)); title = tr("Widget", "위젯"); icon = "menubar.dock.rectangle"; height = 460
             case .accounts: c = NSHostingController(rootView: AccountsTab(m: model)); title = tr("Accounts", "계정"); icon = "person.2"; height = 460
             case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 300
             case .about: c = NSHostingController(rootView: AboutTab()); title = tr("About", "정보"); icon = "info.circle"; height = 280
@@ -191,6 +192,42 @@ struct GeneralTab: View {
                 Text(tr("Only needed if claude, codex or agy is installed in an unusual folder.",
                         "claude, codex, agy를 흔하지 않은 폴더에 설치했을 때만 입력하세요."))
                     .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: width).frame(maxHeight: .infinity)
+    }
+}
+
+/// 시계와 상태 줄. 위에 지금 화면을 그대로 보여준다.
+struct WidgetTab: View {
+    @ObservedObject var m: SettingsModel
+
+    var body: some View {
+        let s = m.app.state
+        Form {
+            Section {
+                if let i = Scene.base(s).image()?.cropping(to: CGRect(x: 0, y: 0, width: Canvas.width, height: 56)) {
+                    Image(decorative: i, scale: 1).interpolation(.none).resizable()
+                        .frame(width: CGFloat(Canvas.width) * 2, height: 112)
+                        .clipShape(RoundedRectangle(cornerRadius: 8)).frame(maxWidth: .infinity)
+                }
+            }
+            Section {
+                Picker(tr("Time", "시간 표시"), selection: Binding(get: { s.twelveHour }, set: m.app.setTwelveHour)) {
+                    Text(tr("12-hour", "12시간제")).tag(true)
+                    Text(tr("24-hour", "24시간제")).tag(false)
+                }
+                .pickerStyle(.segmented)
+            }
+            Section(tr("Computer status", "컴퓨터 상태")) {
+                ForEach(0..<StatItem.slots, id: \.self) { i in
+                    Picker(tr("Position \(i + 1)", "\(i + 1)번째 칸"), selection: Binding(get: { m.app.state.items[i] }, set: { m.app.setItem($0, at: i) })) {
+                        Text(tr("Empty", "비우기")).tag(StatItem?.none)
+                        Divider()
+                        ForEach(StatItem.allCases, id: \.self) { Text($0.title).tag(StatItem?.some($0)) }
+                    }
+                }
             }
         }
         .formStyle(.grouped)

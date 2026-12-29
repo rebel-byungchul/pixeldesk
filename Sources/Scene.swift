@@ -16,6 +16,7 @@ struct SceneState {
     var asleep: Bool { mood.kind == .sleep && status == SessionStatus() && !celebrating && (8...200).contains(walkerX) }
     var status = SessionStatus()
     var accounts = AccountList()
+    var items = StatItem.chosen, twelveHour = UserDefaults.standard.bool(forKey: "twelveHour")
     /// 승인 대기나 완료를 알리는 중. 화면 안에 들어온 뒤에 멈춘다.
     var wantsAttention: Bool { status.waiting + status.done > 0 }
     var calling: Bool { wantsAttention && (8...216).contains(walkerX) }
@@ -39,28 +40,36 @@ enum Scene {
     /// 띠를 뺀 나머지. 바뀌는 조건은 BaseKey에 모두 들어 있어야 한다.
     static func base(_ s: SceneState) -> Canvas {
         var c = Canvas(background: Palette.bg)
-        clock(&c, s.now)
+        clock(&c, s.now, twelveHour: s.twelveHour)
         c.rect(6, 65, 228, 1, Palette.panel)
         for x in stride(from: 14, to: 232, by: 23) { c.rect(x, 67, 3, 1, Palette.panel) }
-        system(&c, s.stats)
+        system(&c, s.stats, s.items.compactMap { $0 })
         ai(&c, s)
         return c
     }
 
     struct BaseKey: Equatable {
         var second: Int, half: Int, stats: SystemStats, usage: Usage, accounts: AccountList, blink: [String: Date]
+        var items: [StatItem?], twelveHour: Bool
 
         init(_ s: SceneState) {
             let t = s.now.timeIntervalSinceReferenceDate
             second = Int(t); half = s.blinking ? Int(t * 2) : 0
             stats = s.stats; usage = s.usage; accounts = s.accounts; blink = s.blink
+            items = s.items; twelveHour = s.twelveHour
         }
     }
 
-    private static func clock(_ c: inout Canvas, _ now: Date) {
+    private static func clock(_ c: inout Canvas, _ now: Date, twelveHour: Bool) {
         let d = Calendar(identifier: .gregorian).dateComponents([.month, .day, .weekday, .hour, .minute, .second], from: now)
         let colon = d.second! % 2 == 0 ? ":" : " "
-        c.text(String(format: "%02d%@%02d", d.hour!, colon, d.minute!), 9, 5, Palette.text, scale: 5)
+        if twelveHour {
+            // 자리가 바뀌지 않도록 한 자리 시각은 앞을 비운다.
+            c.text(String(format: "%2d%@%02d", (d.hour! + 11) % 12 + 1, colon, d.minute!), 9, 5, Palette.text, scale: 5)
+            c.text(d.hour! < 12 ? "AM" : "PM", 163, 6, Palette.dim, scale: 2)
+        } else {
+            c.text(String(format: "%02d%@%02d", d.hour!, colon, d.minute!), 9, 5, Palette.text, scale: 5)
+        }
         let day = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][d.weekday! - 1]
         let dayColor = d.weekday == 1 ? Palette.red : d.weekday == 7 ? Palette.blue : Palette.yellow
         c.textRight(day, 231, 6, dayColor, scale: 2)
@@ -139,15 +148,16 @@ enum Scene {
         return String(format: b < 99.95e6 ? "%.1fM" : "%.0fM", b / 1e6)
     }
 
-    private static func system(_ c: inout Canvas, _ s: SystemStats) {
-        let y = 44
-        for (label, v, x) in [("CPU", s.cpu, 9), ("MEM", s.mem, 71)] {
-            let p = min(100, max(0, v * 100))
-            c.text(label, x, y, Palette.dim)
-            c.textRight("\(Int(p.rounded()))%", x + 46, y, level(p))
+    /// 고른 항목을 같은 간격으로 놓는다.
+    private static func system(_ c: inout Canvas, _ s: SystemStats, _ items: [StatItem]) {
+        let gap = items.count > 1 ? Double(222 - items.map(\.width).reduce(0, +)) / Double(items.count - 1) : 0
+        var x = 9.0
+        for i in items {
+            let r = i.reading(s), left = Int(x.rounded())
+            c.text(r.label, left, 44, r.labelColor)
+            c.textRight(r.value, left + i.width, 44, r.color)
+            x += Double(i.width) + gap
         }
-        c.text("↓", 133, y, Palette.blue); c.textRight(rate(s.down), 169, y, Palette.text)
-        c.text("↑", 195, y, Palette.orange); c.textRight(rate(s.up), 231, y, Palette.text)
     }
 
     static func remaining(_ t: TimeInterval) -> String {

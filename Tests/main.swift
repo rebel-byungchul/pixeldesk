@@ -170,6 +170,39 @@ do {
     check(fit(120, 80, 1).width == 120, "smaller than the picture still fits")
 }
 
+section("Computer status")
+do {
+    check(StatItem.parse(["gpu", "", "gpu", "nope", "cpu"]) == [.gpu, nil, nil, nil] && StatItem.parse([]).count == 4, "saved choice is cleaned up")
+    check(StatItem.choose(.up, at: 0, in: StatItem.standard) == [.up, .mem, .down, .cpu], "choosing a used item swaps the two")
+    check(StatItem.choose(nil, at: 1, in: StatItem.standard) == [.cpu, nil, .down, .up], "a position can be empty")
+    // 어떤 값이든 칸을 넘지 않아야 한다.
+    let extremes = [SystemStats(), SystemStats(cpu: 1, mem: 1, down: 99.94e6, up: 2e9, gpu: 1, disk: 1, battery: 1, charging: true, read: 9.99e9, write: 999_400, swap: 99e9, uptime: 863_999, heat: 1),
+                    SystemStats(down: 999_400, swap: 1, uptime: 86_400 * 999, heat: 9)]
+    let wide = extremes.flatMap { s in StatItem.allCases.filter { i in
+        let r = i.reading(s); return Canvas.textWidth(r.label) + Canvas.textWidth(r.value) + 3 > i.width || !(r.label + r.value).allSatisfy(Canvas.canDraw)
+    } }
+    check(wide.isEmpty, "every value fits its place \(wide)")
+    let widest = StatItem.allCases.map(\.width).max()!; check(widest * 4 + 3 * 6 <= 222, "any four items fit")
+    check(StatItem.battery.reading(SystemStats()).value == "--" && StatItem.battery.reading(SystemStats(battery: 0.1)).color == Palette.red, "no battery, low battery")
+    let sampler = SystemSampler(); _ = sampler.sample([.read]); usleep(50_000)
+    let s = sampler.sample([.mem, .disk, .uptime, .read, .battery, .swap, .heat])
+    check((0.01...1).contains(s.mem) && (0.01...1).contains(s.disk ?? 0) && s.uptime > 1 && s.read >= 0, "reads real values")
+    check(s.gpu == nil && s.down == 0, "unselected items are not measured")
+}
+
+section("Clock")
+do {
+    func draw(_ hour: Int, _ twelve: Bool) -> Canvas {
+        var s = SceneState(); s.twelveHour = twelve; s.accounts = AccountList()
+        s.now = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 29, hour: hour, minute: 5, second: 0))!
+        return Scene.base(s)
+    }
+    check(draw(9, false) != draw(9, true) && draw(0, true) != draw(12, true), "12-hour clock tells midnight from noon")
+    // AM/PM(163~186) 말고는 같은 숫자
+    func digits(_ c: Canvas) -> [UInt32] { (0..<Canvas.height).flatMap { y in c.px[(y * Canvas.width)..<(y * Canvas.width + 160)] } }
+    check(digits(draw(0, true)) == digits(draw(12, false)) && digits(draw(23, true)) == digits(draw(11, false)), "0 is 12, 23 is 11")
+}
+
 section("Layout")
 do {
     func pages(_ c: Int, _ x: Int, _ a: Int) -> [[Int]] { Scene.pages(accounts(c, x, a).all).map { $0.map(\.accounts.count) } }
@@ -285,6 +318,8 @@ do {
     app.state.usage.values["a"] = AccountUsage(week: limit(5, 100, from: Date())); check(app.status(m.account!).color == .green, "connected")
     app.problems["a"] = "why"; app.state.usage.failures["a"] = 1; check(app.status(m.account!).color == .yellow, "one failure is only a warning")
     app.state.accounts.remove(m.account!); app.changed(); check(m.selected == "codex", "selection moves on after removing")
+    app.setTwelveHour(true); app.setItem(.gpu, at: 1)
+    check(SceneState().twelveHour && SceneState().items == [.cpu, .gpu, .down, .up], "clock and status choices are saved")
     app.setWalker(.cat); check(Walker.selected == .cat, "character")
     m.cliPath = "/x"; check(CLI.dirs().first == "/x", "CLI folder"); m.cliPath = ""; check(defaults.string(forKey: "cliPath") == nil, "CLI folder cleared")
     defaults.set("Not There", forKey: "screen"); check(Placement.names.last == "Not There" && !Placement.connected("Not There"), "unplugged monitor stays in the list")

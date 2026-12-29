@@ -3,7 +3,7 @@ import AppKit
 /// --snapshot out.png [demo|empty] : 창 없이 한 장 그려 저장 (디자인 확인용)
 func snapshot(_ path: String, _ mode: String?) {
     var s = SceneState()
-    // 디자인 확인용: -walker cat -mood sleep|walk|run -status waiting|done|working -celebrate YES
+    // 디자인 확인용: -stats '(gpu,battery,heat,uptime)' -twelveHour YES -walker cat -mood sleep|walk|run -status waiting|done|working -celebrate YES
     s.mood = Mood(UserDefaults.standard.string(forKey: "mood").flatMap(Mood.Kind.init) ?? .walk)
     switch UserDefaults.standard.string(forKey: "status") {
     case "waiting": s.status.waiting = 2; s.status.waitingNames = ["WEB-APP", "SERVER"]
@@ -20,7 +20,8 @@ func snapshot(_ path: String, _ mode: String?) {
         }
     }
     if mode == "demo" {
-        s.stats = SystemStats(cpu: 0.42, mem: 0.63, down: 12.4e6, up: 384_000)
+        s.stats = SystemStats(cpu: 0.42, mem: 0.63, down: 12.4e6, up: 384_000, gpu: 0.23, disk: 0.48, battery: 0.87,
+                              read: 3.2e6, write: 850_000, swap: 1.3e9, uptime: 273_000, heat: 1)
         let now = Date(), teams = UserDefaults.standard.object(forKey: "teams") == nil || UserDefaults.standard.bool(forKey: "teams")
         func l(_ p: Double, _ t: TimeInterval, age: TimeInterval = 0) -> Limit { Limit(percent: p, resetsAt: now + t, updatedAt: now - age) }
         let names = ["North", "South", "West", "East", "Center"]

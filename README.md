@@ -32,6 +32,7 @@ Right-click the widget and choose **Settings…**, or open the app again while i
 ![Settings](docs/settings.png)
 
 - **General**: open at login, and where to show the widget: any connected monitor, or a small window you can drag. The picture is scaled in whole steps so all pixels stay the same size, which can leave a border. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in.
+- **Widget**: 12-hour or 24-hour clock, and what each of the four status positions shows: CPU, memory, GPU, download, upload, disk space, disk read, disk write, swap, battery, heat level, time since restart, or nothing. Only what you choose is measured.
 - **Accounts**: add, remove, show or hide, rename and log in. Each account shows its status, its limits and, if a check failed, why. If they do not fit on one screen, the panel turns pages every 8 seconds.
 - **Character**: Claude mascot or cat, and the Claude Code speech bubbles. Turning the bubbles on adds hooks to `~/.claude/settings.json`; other settings are kept and a backup is saved next to the file.
 
@@ -46,6 +47,8 @@ The app is in Korean on Korean systems and in English otherwise.
 | Sign | Meaning |
 |---|---|
 | `OK?` / `DONE!` / three dots | Claude Code is waiting for you / finished (until clicked, or 10 minutes) / working. The project folder name follows, and several sessions take turns (`1/2`). |
+| `SSD` / `RD` / `WR` / `SWP` | Disk space used / disk read and write per second / swap used |
+| `BAT` / `TMP` / `UP` | Battery (blue while plugged in) / heat level reported by macOS (`OK`, `WARM`, `HOT`, `MAX`), not degrees / time since restart |
 | Blinking limit | It just passed 80% or 95% |
 | Confetti | A limit you had used at least half of was reset |
 | `LOGIN` / `NO CLI` / `ERR` | Log in from Settings / CLI not found / the check failed |
