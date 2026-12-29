@@ -1,0 +1,34 @@
+#!/bin/bash
+# 임시 홈 폴더에서 테스트를 돌린다. 실제 로그인, 설정, 앱은 건드리지 않는다.
+set -euo pipefail
+cd "$(dirname "$0")"
+T=$(mktemp -d "${TMPDIR:-/tmp}/pixeldesk-tests.XXXXXX")
+# 테스트용 설정은 이름이 달라 실제 앱 설정과 섞이지 않는다.
+trap 'rm -rf "$T"; defaults delete pixeldesk-tests >/dev/null 2>&1 || true' EXIT
+mkdir "$T/home"
+
+echo "Hook scripts"
+bad=0
+check() { if [ "$1" = "$2" ]; then echo "  ok   $3"; else echo "FAIL   $3 (got '$1', expected '$2')"; bad=1; fi; }
+S="$T/home/.claude/settings.json"; D="$T/home/Library/Application Support/PixelDesk/sessions"
+hooks() { local r=0; HOME="$T/home" ./hooks.sh "$1" || r=$?; echo $r; }
+mkdir -p "$T/home/.claude"
+echo '{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}' > "$S"; cp "$S" "$T/before"
+check "$(hooks status)" 1 "not installed at first"
+check "$(hooks install)$(hooks install)$(hooks status)" 000 "install twice"
+check "$(jq -c '[.hooks.Stop[].hooks[].command | contains("PixelDesk")]' "$S")" '[false,true]' "other hooks are kept, no duplicates"
+check "$(hooks remove)$(jq -cS . "$S")" "0$(jq -cS . "$T/before")" "remove restores the settings"
+echo '{broken' > "$S"; check "$(hooks install)$(cat "$S")" "2{broken" "broken settings are left alone"
+
+hook() { printf '%s' "$1" | HOME="$T/home" ./hook.sh; cat "$D/s1" 2>/dev/null || echo none; }
+check "$(hook '{"hook_event_name":"UserPromptSubmit","session_id":"s1"}')" working "prompt"
+check "$(hook '{"hook_event_name":"PermissionRequest","session_id":"s1"}')" waiting "permission"
+check "$(hook '{"hook_event_name":"PostToolUse","session_id":"s1"}')" working "tool finished"
+check "$(hook '{"hook_event_name":"Stop","session_id":"s1"}')" "done" "stop"
+check "$(hook 'garbage')" "done" "garbage is ignored"
+hook '{"hook_event_name":"Stop","session_id":"../evil"}' >/dev/null; check "$(ls "$D/.." | grep -c evil || true)" 0 "unsafe session id"
+check "$(hook '{"hook_event_name":"SessionEnd","session_id":"s1"}')" none "session end"
+
+swiftc -enable-bare-slash-regex $(ls Sources/*.swift | grep -v '/main.swift$') Tests/main.swift -o "$T/pixeldesk-tests"
+CFFIXED_USER_HOME="$T/home" "$T/pixeldesk-tests" || bad=1
+exit $bad

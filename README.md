@@ -65,5 +65,7 @@ The hooks store only a session ID and its state, never your conversation.
 ## Development
 `./build.sh`, then `build/PixelDesk.app/Contents/MacOS/PixelDesk --snapshot out.png demo -demo claude:3,codex:1` draws one frame with sample data.
 
+`./test.sh` runs the tests in a temporary folder, without touching your logins or settings. GitHub runs them on every push and pull request.
+
 ## License
 [MIT](LICENSE). This is an unofficial project, not affiliated with Anthropic, OpenAI or Google. Their names and logos belong to them.

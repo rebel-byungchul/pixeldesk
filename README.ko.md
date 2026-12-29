@@ -65,5 +65,7 @@ rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
 ## 개발
 `./build.sh` 후 `build/PixelDesk.app/Contents/MacOS/PixelDesk --snapshot out.png demo -demo claude:3,codex:1`로 예시 데이터를 한 장 그려 볼 수 있다.
 
+`./test.sh`는 임시 폴더에서 테스트를 돌리며, 로그인이나 설정을 건드리지 않는다. GitHub에서도 푸시와 풀 리퀘스트마다 자동으로 돌린다.
+
 ## 라이선스
 [MIT](LICENSE). Anthropic, OpenAI, Google과 관계없는 비공식 프로젝트이며, 각 이름과 로고의 권리는 해당 회사에 있다.
