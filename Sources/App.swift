@@ -16,6 +16,15 @@ enum Placement {
         set { UserDefaults.standard.set(newValue ?? windowMode, forKey: "screen") }
     }
 
+    static func connected(_ name: String) -> Bool { NSScreen.screens.contains { $0.localizedName == name } }
+
+    /// 고를 수 있는 모니터. 빠져 있어도 고른 모니터는 보여준다.
+    static var names: [String] {
+        var n: [String] = []
+        for s in NSScreen.screens.map(\.localizedName) + [screen].compactMap({ $0 }) where !n.contains(s) { n.append(s) }
+        return n
+    }
+
     static var origin: NSPoint? {
         get { UserDefaults.standard.string(forKey: "windowOrigin").map(NSPointFromString) }
         set { UserDefaults.standard.set(newValue.map(NSStringFromPoint), forKey: "windowOrigin") }
@@ -99,12 +108,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 마지막 조회가 실패한 이유. 메뉴에서 보여준다.
     var problems: [String: String] = [:]
     let network = NWPathMonitor()
+    var settings: SettingsWindow?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         window.contentView = view
         network.start(queue: statsQueue)
+        let firstRun = UserDefaults.standard.object(forKey: "accountList") == nil
         state.accounts = .load()
-        view.menu = NSMenu(); view.menu?.delegate = self
+        view.menu = contextMenu(); NSApp.mainMenu = mainMenu()
         view.onClick = { [weak self] in self?.dismissed = Date(); self?.refreshStatus() } // 누르면 DONE 말풍선을 치운다
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -115,6 +126,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ws.addObserver(self, selector: #selector(screensSlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
         ws.addObserver(self, selector: #selector(screensWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
         place()
+        if firstRun { openSettings(.accounts) }
     }
 
     @objc func screensSlept() { screensAsleep = true; updateTimer() }
@@ -169,10 +181,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if Placement.screen == nil, window.frame.width == CGFloat(Canvas.width * 2) { Placement.origin = window.frame.origin }
     }
 
-    /// 고른 모니터가 없어 숨어 있을 때 앱을 다시 열면 작은 창으로 보여준다.
+    /// 켜져 있는 앱을 다시 열면 설정 창을 띄운다. 모니터가 빠져 위젯이 숨어 있을 때도 여기서 바꿀 수 있다.
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !window.isVisible { Placement.screen = nil }
-        place()
+        openSettings(window.isVisible ? nil : .general)
         return false
     }
 
@@ -214,6 +225,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let result = Result { try a.usage(knownOrg: known) }
             DispatchQueue.main.async {
                 self.pending.remove(a)
+                defer { self.settings?.model.changed() }
                 guard self.state.accounts.shown.contains(a) else { return } // 조회 중에 숨기거나 제거한 계정
                 guard case .success(let u) = result else {
                     self.state.usage.failures[a.id, default: 0] += 1

@@ -11,6 +11,7 @@ struct Account: Hashable {
     /// 터미널에서 쓰는 로그인을 그대로 공유하는 계정. 나머지는 전용 폴더에 따로 로그인한다.
     var shared: Bool { kind != .claude && id == kind.rawValue }
     var dir: URL { supportDir.appendingPathComponent("accounts/\(id)") }
+    var logo: Logo { kind == .claude ? .claude : kind == .codex ? .openAI : .antigravity }
     var cli: URL? { CLI.find(kind.rawValue) }
 
     /// 로그인은 공식 CLI가 이 폴더(또는 폴더에 묶인 키체인 항목)에 보관하고, 앱은 토큰을 읽지 않는다.

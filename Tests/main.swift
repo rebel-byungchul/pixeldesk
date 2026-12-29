@@ -128,7 +128,7 @@ do {
     app.startLogin(a); let p = app.logins[a]!
     RunLoop.main.run(until: Date() + 0.2); check(p.isRunning, "login waits for the browser")
     RunLoop.main.run(until: Date() + 1.5); check(!p.isRunning && app.logins.isEmpty && app.expired.isEmpty, "abandoned login is closed quietly")
-    app.problems["claude-1"] = "why"; check(app.statusLines(a).first?.contains("why") == true, "reason is shown in the menu")
+    app.problems["claude-1"] = "why"; check(app.status(a).text == "why", "reason is shown in settings")
     App.loginLimit = 600; tool(".local/bin/claude")
 }
 
@@ -267,25 +267,32 @@ do {
     check(Scene.BaseKey(later) == Scene.BaseKey(s) && Scene.base(later) == Scene.base(s), "walking does not redraw the rest")
 }
 
-section("Menu")
+section("Settings")
 do {
-    let app = App(), menu = NSMenu()
-    app.state.accounts = .parse(["claude/a", "codex/codex"], hidden: ["codex"])
-    app.state.usage.orgs["a"] = "Acme"
+    let app = App()
+    app.state.accounts = .parse(["claude/a", "codex/codex"], hidden: ["codex"]); app.state.accounts.save()
     app.claudeQueue.suspend(); app.codexQueue.suspend()
-    func open(_ path: String...) -> NSMenuItem? {
-        app.menuNeedsUpdate(menu)
-        var items = menu.items, found: NSMenuItem?
-        for p in path { found = items.first { $0.title.hasPrefix(p) }; items = found?.submenu?.items ?? [] }
-        return found
-    }
-    func click(_ i: NSMenuItem?) { _ = i?.target?.perform(i!.action!) }
-    let show = tr("Show on Widget", "위젯에 표시")
-    check(open("Claude (Acme)")?.state == .on && open("Codex")?.state == .off, "check marks and organization")
-    click(open("Codex", show)); check(app.state.accounts.hidden.isEmpty && app.pending.map(\.id) == ["codex"], "showing an account checks it")
-    click(open("Codex", show)); check(AccountList.load().hidden == ["codex"], "hiding is saved")
-    click(open(tr("Character", "캐릭터"), tr("Cat", "고양이"))); check(Walker.selected == .cat, "character")
-    app.claudeQueue.resume(); app.codexQueue.resume()
+    let codex = app.state.accounts.all[1], window = SettingsWindow(app) {}, m = window.model
+    app.settings = window
+    check(m.selected == "a" && app.contextMenu().items.count == 4, "first account is selected; the menu is short")
+    app.show(codex, true); check(app.state.accounts.hidden.isEmpty && app.pending.map(\.id) == ["codex"], "showing an account checks it")
+    app.show(codex, false); check(AccountList.load().hidden == ["codex"], "hiding is saved")
+    check(app.status(codex).color == .gray, "hidden status")
+    m.setName("work"); check(app.state.accounts.aliases == ["a": "WORK"] && !m.nameRefused, "name applies while typing")
+    m.setName("한글"); check(m.nameRefused && app.state.accounts.aliases == ["a": "WORK"], "unusable name is refused")
+    m.selected = "codex"; check(m.name == "" && !m.nameRefused, "each account has its own name")
+    m.selected = "a"; check(m.name == "WORK", "saved name is shown")
+    app.state.usage.values["a"] = AccountUsage(week: limit(5, 100, from: Date())); check(app.status(m.account!).color == .green, "connected")
+    app.problems["a"] = "why"; app.state.usage.failures["a"] = 1; check(app.status(m.account!).color == .yellow, "one failure is only a warning")
+    app.state.accounts.remove(m.account!); app.changed(); check(m.selected == "codex", "selection moves on after removing")
+    app.setWalker(.cat); check(Walker.selected == .cat, "character")
+    m.cliPath = "/x"; check(CLI.dirs().first == "/x", "CLI folder"); m.cliPath = ""; check(defaults.string(forKey: "cliPath") == nil, "CLI folder cleared")
+    defaults.set("Not There", forKey: "screen"); check(Placement.names.last == "Not There" && !Placement.connected("Not There"), "unplugged monitor stays in the list")
+    check(AutoStart.parse("\t\"x\" => disabled\n\t\"local.pixeldesk\" => enabled") && !AutoStart.parse("\t\"local.pixeldesk\" => disabled"), "open at login")
+    app.settings = nil; app.claudeQueue.resume(); app.codexQueue.resume()
+    weak var gone: SettingsWindow?
+    autoreleasepool { let w = SettingsWindow(app) {}; gone = w }
+    check(gone == nil, "closing frees the window")
 }
 
 section("Pausing")

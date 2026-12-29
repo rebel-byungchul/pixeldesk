@@ -8,7 +8,7 @@ A pixel-art macOS widget that shows the time, system stats and your AI usage lim
 
 ## Requirements
 - macOS with the Command Line Tools (`xcode-select --install`). Xcode is not needed.
-- The official CLI of each service you want to see: `claude`, `codex`, `agy`. Common install locations are searched (`~/.local/bin`, Homebrew, npm, nvm, bun, volta and others). For any other folder: `defaults write local.pixeldesk cliPath "/path/to/folder"`
+- The official CLI of each service you want to see: `claude`, `codex`, `agy`. Common install locations are searched (`~/.local/bin`, Homebrew, npm, nvm, bun, volta and others). For any other folder, set it in Settings > General.
 - `jq`, only for the speech bubbles. Recent macOS versions include it; otherwise `brew install jq`.
 
 ## Install
@@ -19,26 +19,28 @@ cd pixeldesk
 ```
 This builds the app, puts it in `~/Applications` and starts it now and at every login. Run it again to update.
 
-To uninstall, turn off the speech bubbles in the menu, then:
+To uninstall, turn off the speech bubbles in Settings, then:
 ```sh
 launchctl bootout gui/$(id -u)/local.pixeldesk
 rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
 ```
-Accounts you added keep their logins until you choose Remove in the menu.
+Accounts you added keep their logins until you remove them in Settings.
 
 ## Use
-Right-click the widget for everything:
-- **Accounts**: show or hide, log in, rename, remove, or add more. Each one also shows when it was last updated and, if a check failed, why. If they do not fit on one screen, the panel turns pages every 8 seconds.
-- **Display**: any connected monitor, or a small window you can drag. The picture is scaled in whole steps so all pixels stay the same size, which can leave a border. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in. To get a small window instead, open the app again.
-- **Character**: Claude mascot or cat.
-- **Claude Code Speech Bubbles**: adds or removes the hooks in `~/.claude/settings.json`. Other settings are kept and a backup is saved next to the file.
+Right-click the widget and choose **Settings…**, or open the app again while it is running.
 
-The menu is in Korean on Korean systems and in English otherwise.
+![Settings](docs/settings.png)
+
+- **General**: open at login, and where to show the widget: any connected monitor, or a small window you can drag. The picture is scaled in whole steps so all pixels stay the same size, which can leave a border. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in.
+- **Accounts**: add, remove, show or hide, rename and log in. Each account shows its status, its limits and, if a check failed, why. If they do not fit on one screen, the panel turns pages every 8 seconds.
+- **Character**: Claude mascot or cat, and the Claude Code speech bubbles. Turning the bubbles on adds hooks to `~/.claude/settings.json`; other settings are kept and a backup is saved next to the file.
+
+The app is in Korean on Korean systems and in English otherwise.
 
 ### Accounts
 - Each Claude account has its own login, separate from the one in your terminal. You can add as many as you like.
 - The first Codex account and agy share your terminal login. More Codex accounts get their own login. agy has no official way to keep two logins, so there is only one.
-- Team accounts show the organization name and personal accounts show `CLAUDE`, `CODEX` or `AGY`. If all organization names start with the same word, it is dropped (`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). Choose **Rename** to use a short name of your own (English letters and numbers).
+- Team accounts show the organization name and personal accounts show `CLAUDE`, `CODEX` or `AGY`. If all organization names start with the same word, it is dropped (`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). Set **Name** in Settings to use a short name of your own (English letters and numbers).
 
 ### What the screen means
 | Sign | Meaning |
@@ -46,7 +48,7 @@ The menu is in Korean on Korean systems and in English otherwise.
 | `OK?` / `DONE!` / three dots | Claude Code is waiting for you / finished (until clicked, or 10 minutes) / working. The project folder name follows, and several sessions take turns (`1/2`). |
 | Blinking limit | It just passed 80% or 95% |
 | Confetti | A limit you had used at least half of was reset |
-| `LOGIN` / `NO CLI` / `ERR` | Log in from the menu / CLI not found / the check failed |
+| `LOGIN` / `NO CLI` / `ERR` | Log in from Settings / CLI not found / the check failed |
 | Dimmed value / `RESET` | Not updated for 15 minutes / the reset time has passed |
 
 The mascot falls asleep when the CPU is idle and runs when it is above 80%.

@@ -25,5 +25,9 @@ cat > "$PLIST" <<P
 </dict></plist>
 P
 plutil -lint "$PLIST"
+if launchctl print-disabled "gui/$(id -u)" | grep -qE "\"$LABEL\" => (disabled|true)"; then
+  open "$APP" # 설정에서 자동 실행을 꺼 둔 경우 그대로 존중한다
+  exit 0
+fi
 for i in 1 2 3 4 5; do launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null && break; sleep 1; done
 launchctl print "gui/$(id -u)/$LABEL" | grep -E 'state|pid'

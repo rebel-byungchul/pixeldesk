@@ -1,0 +1,357 @@
+import AppKit
+import SwiftUI
+
+// Xcode 없이 빌드되도록 매크로가 필요한 @State 대신 모든 상태를 SettingsModel에 둔다.
+
+/// 설정 창이 보여주는 상태. 값은 App이 갖고 있고, 바뀌면 changed()로 다시 그린다.
+final class SettingsModel: ObservableObject {
+    unowned let app: App
+    @Published var selected: String? { didSet { if selected != oldValue { loadName() } } }
+    @Published private(set) var name = ""
+    @Published private(set) var nameRefused = false
+    @Published private(set) var bubbles = false
+    /// 자동 실행을 등록하지 않고 앱만 켠 경우 nil
+    @Published private(set) var autoStart: Bool?
+    @Published var cliPath = UserDefaults.standard.string(forKey: "cliPath") ?? "" {
+        didSet { UserDefaults.standard.set(cliPath.isEmpty ? nil : cliPath, forKey: "cliPath") }
+    }
+
+    init(_ app: App) {
+        self.app = app
+        selected = app.state.accounts.all.first?.id
+        loadName(); reload()
+    }
+
+    func reload() { bubbles = Hooks.run("status") == 0; autoStart = AutoStart.enabled }
+
+    func changed() {
+        if account == nil { selected = app.state.accounts.all.first?.id }
+        objectWillChange.send()
+    }
+
+    var accounts: [Account] { app.state.accounts.all }
+    var account: Account? { accounts.first { $0.id == selected } }
+
+    private func loadName() { name = selected.flatMap { app.state.accounts.aliases[$0] } ?? ""; nameRefused = false }
+
+    /// 입력하는 대로 위젯에 반영한다.
+    func setName(_ text: String) {
+        guard let a = account else { return }
+        name = text
+        nameRefused = !app.setAlias(a, text)
+    }
+
+    func setBubbles(_ on: Bool) { app.setHooks(on) { [weak self] in self?.reload() } }
+    func setAutoStart(_ on: Bool) { AutoStart.set(on); autoStart = AutoStart.enabled }
+}
+
+/// 로그인할 때 자동 실행. install.sh가 만든 LaunchAgent를 켜고 끈다. 지금 실행 중인 앱에는 영향이 없다.
+enum AutoStart {
+    static let label = "local.pixeldesk"
+    private static let launchctl = URL(fileURLWithPath: "/bin/launchctl")
+
+    static var enabled: Bool? {
+        guard FileManager.default.fileExists(atPath: home.appendingPathComponent("Library/LaunchAgents/\(label).plist").path),
+              let d = try? runTool(launchctl, ["print-disabled", "gui/\(getuid())"], timeout: 5) else { return nil }
+        return parse(String(decoding: d, as: UTF8.self))
+    }
+
+    static func parse(_ text: String) -> Bool {
+        !text.split(separator: "\n").contains { $0.contains("\"\(label)\"") && ($0.hasSuffix("disabled") || $0.hasSuffix("true")) }
+    }
+
+    static func set(_ on: Bool) { _ = exitCode(launchctl, [on ? "enable" : "disable", "gui/\(getuid())/\(label)"], timeout: 5) }
+}
+
+/// 탭을 바꾸면 창 위쪽은 그대로 두고 높이만 내용에 맞춘다.
+private final class Tabs: NSTabViewController {
+    override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: item)
+        fit(animated: true)
+    }
+
+    func fit(animated: Bool) {
+        guard let w = view.window, tabViewItems.indices.contains(selectedTabViewItemIndex),
+              let size = tabViewItems[selectedTabViewItemIndex].viewController?.preferredContentSize else { return }
+        w.title = tabViewItems[selectedTabViewItemIndex].label
+        var f = w.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        f.origin = NSPoint(x: w.frame.midX - f.width / 2, y: w.frame.maxY - f.height)
+        w.setFrame(f, display: true, animate: animated && w.isVisible)
+    }
+}
+
+final class SettingsWindow: NSObject, NSWindowDelegate {
+    enum Tab: Int, CaseIterable { case general, accounts, character, about }
+
+    let model: SettingsModel, window: NSWindow
+    private let tabs = Tabs(), onClose: () -> Void
+
+    init(_ app: App, onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        model = SettingsModel(app)
+        tabs.tabStyle = .toolbar
+        for t in Tab.allCases {
+            let c: NSViewController, title: String, icon: String, height: CGFloat
+            switch t {
+            case .general: c = NSHostingController(rootView: GeneralTab(m: model)); title = tr("General", "일반"); icon = "gearshape"; height = 240
+            case .accounts: c = NSHostingController(rootView: AccountsTab(m: model)); title = tr("Accounts", "계정"); icon = "person.2"; height = 460
+            case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 300
+            case .about: c = NSHostingController(rootView: AboutTab()); title = tr("About", "정보"); icon = "info.circle"; height = 280
+            }
+            c.title = title; c.preferredContentSize = NSSize(width: width, height: height)
+            let item = NSTabViewItem(viewController: c)
+            item.label = title; item.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)
+            tabs.addTabViewItem(item)
+        }
+        window = NSWindow(contentViewController: tabs)
+        super.init()
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.toolbarStyle = .preference
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+    }
+
+    func show(_ tab: Tab?, avoiding widget: NSWindow) {
+        if let tab { tabs.selectedTabViewItemIndex = tab.rawValue }
+        model.reload()
+        if !window.isVisible {
+            tabs.fit(animated: false)
+            // 위젯이 화면을 다 덮고 있으면 다른 모니터에, 모니터가 하나뿐이면 위젯보다 앞에 띄운다.
+            let covered = Placement.screen != nil && widget.isVisible ? widget.screen : nil
+            let screen = NSScreen.screens.first { $0 != covered } ?? NSScreen.screens.first
+            window.level = screen == covered && covered != nil ? .statusBar + 1 : .normal
+            if let v = screen?.visibleFrame {
+                window.setFrameOrigin(NSPoint(x: v.midX - window.frame.width / 2, y: v.midY - window.frame.height / 2 + v.height * 0.1))
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowDidBecomeKey(_ n: Notification) { model.reload() }
+    func windowWillClose(_ n: Notification) { onClose() }
+}
+
+private extension NSWindow.Level {
+    static func + (l: NSWindow.Level, n: Int) -> NSWindow.Level { NSWindow.Level(rawValue: l.rawValue + n) }
+}
+
+// MARK: 화면
+
+private let width: CGFloat = 640
+
+/// 위젯과 같은 도트 그림
+struct PixelArt: View {
+    let rows: [String], colors: [Character: UInt32], dot: CGFloat
+
+    var body: some View {
+        SwiftUI.Canvas { g, _ in
+            for (y, r) in rows.enumerated() {
+                for (x, ch) in r.enumerated() {
+                    guard let c = colors[ch] else { continue }
+                    g.fill(Path(CGRect(x: CGFloat(x) * dot, y: CGFloat(y) * dot, width: dot, height: dot)), with: .color(Color(c)))
+                }
+            }
+        }
+        .frame(width: CGFloat(rows.first?.count ?? 0) * dot, height: CGFloat(rows.count) * dot)
+        .accessibilityHidden(true)
+    }
+}
+
+extension Color {
+    init(_ rgb: UInt32) {
+        self.init(.sRGB, red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
+    }
+}
+
+struct GeneralTab: View {
+    @ObservedObject var m: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                if let on = m.autoStart {
+                    Toggle(tr("Open at login", "로그인할 때 자동 실행"), isOn: Binding(get: { on }, set: m.setAutoStart))
+                }
+                Picker(tr("Show on", "표시할 곳"), selection: Binding(get: { Placement.screen }, set: { m.app.setScreen($0) })) {
+                    Text(tr("Small window", "작은 창")).tag(String?.none)
+                    Divider()
+                    ForEach(Placement.names, id: \.self) { n in
+                        Text(Placement.connected(n) ? n : tr("\(n) (not connected)", "\(n) (연결 안 됨)")).tag(String?.some(n))
+                    }
+                }
+            } footer: {
+                Text(tr("On a monitor the widget fills the whole screen. If you unplug it, the widget hides until it is back. Drag the small window to move it.",
+                        "모니터를 고르면 화면 전체에 표시합니다. 모니터를 빼면 숨고 다시 꽂으면 돌아옵니다. 작은 창은 끌어서 옮길 수 있습니다."))
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                TextField(tr("CLI folder", "CLI 폴더"), text: $m.cliPath, prompt: Text(tr("Found automatically", "자동으로 찾기")))
+            } footer: {
+                Text(tr("Only needed if claude, codex or agy is installed in an unusual folder.",
+                        "claude, codex, agy를 흔하지 않은 폴더에 설치했을 때만 입력하세요."))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: width).frame(maxHeight: .infinity)
+    }
+}
+
+struct AccountsTab: View {
+    @ObservedObject var m: SettingsModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                List(selection: $m.selected) {
+                    ForEach(m.accounts, id: \.id) { a in AccountRow(app: m.app, a: a).tag(a.id) }
+                }
+                Divider()
+                HStack(spacing: 4) {
+                    Menu {
+                        ForEach(Account.Kind.allCases.filter(m.app.state.accounts.canAdd), id: \.self) { k in
+                            Button(k.title) { if let a = m.app.add(k) { m.selected = a.id } }
+                        }
+                    } label: { Image(systemName: "plus") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26)
+                        .accessibilityLabel(tr("Add account", "계정 추가"))
+                    Button { if let a = m.account { m.app.remove(a) } } label: { Image(systemName: "minus").frame(width: 18, height: 18) }
+                        .buttonStyle(.borderless).disabled(m.account == nil)
+                        .accessibilityLabel(tr("Remove account", "계정 제거"))
+                    Spacer()
+                }
+                .padding(6)
+            }
+            .frame(width: 220)
+            Divider()
+            if let a = m.account { AccountDetail(m: m, a: a) } else {
+                Text(tr("Click + to add an account.", "+를 눌러 계정을 추가하세요."))
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(width: width).frame(maxHeight: .infinity)
+    }
+}
+
+struct AccountRow: View {
+    let app: App, a: Account
+
+    var body: some View {
+        let status = app.status(a)
+        HStack(spacing: 9) {
+            PixelArt(rows: a.logo.rows, colors: a.kind == .codex ? ["#": 0x8E8E93] : a.logo.colors, dot: 2)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(app.state.accounts.title(a)).lineLimit(1)
+                Text(app.state.usage.orgs[a.id] ?? (a.shared ? tr("Terminal login", "터미널 로그인") : tr("Personal", "개인 계정")))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Circle().fill(status.color).frame(width: 8, height: 8).accessibilityLabel(status.text)
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+struct AccountDetail: View {
+    @ObservedObject var m: SettingsModel
+    let a: Account
+
+    var body: some View {
+        let app = m.app, v = app.state.usage.values[a.id], status = app.status(a)
+        Form {
+            Section {
+                LabeledContent(tr("Status", "상태")) {
+                    HStack(spacing: 6) { Circle().fill(status.color).frame(width: 8, height: 8); Text(status.text) }
+                }
+                if let o = app.state.usage.orgs[a.id] { LabeledContent(tr("Organization", "조직"), value: o) }
+                ForEach(usage(v), id: \.0) { LabeledContent($0.0, value: $0.1) }
+                if let t = app.lastUpdated(a) { LabeledContent(tr("Last updated", "마지막 갱신"), value: t) }
+            }
+            Section {
+                Toggle(tr("Show on widget", "위젯에 표시"), isOn: Binding(get: { !app.state.accounts.hidden.contains(a.id) }, set: { app.show(a, $0) }))
+                TextField(tr("Name", "이름"), text: Binding(get: { m.name }, set: m.setName), prompt: Text(tr("Automatic", "자동")))
+            } footer: {
+                Text(m.nameRefused ? tr("The pixel font only has English letters and numbers.", "픽셀 글꼴에는 영문과 숫자만 있습니다.")
+                     : tr("English letters and numbers. About 6 or 7 characters fit.", "영문과 숫자로 6~7자 정도가 들어갑니다."))
+                    .foregroundStyle(m.nameRefused ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            }
+            Section {
+                if app.logins[a] != nil {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(tr("Finish the login in your browser…", "브라우저에서 로그인을 마쳐 주세요…")).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(tr("Cancel", "취소")) { app.cancelLogin(a) }
+                    }
+                } else {
+                    LabeledContent(a.shared ? tr("Shared with your terminal", "터미널과 같은 로그인") : tr("Separate from your terminal", "터미널과 별개인 로그인")) {
+                        Button(v?.week != nil ? tr("Log In Again…", "다시 로그인…") : tr("Log In…", "로그인…")) { app.login(a) }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func usage(_ v: AccountUsage?) -> [(String, String)] {
+        [(tr("5 hours", "5시간 한도"), v?.fiveHour), (tr("Week", "주간 한도"), v?.week), ("Fable", v?.fable)].compactMap { name, l in
+            l.map { (!$0.window.isEmpty && $0.window != "WEEK" ? tr("Limit (\($0.window))", "한도 (\($0.window))") : name, tr("\(Int($0.percent.rounded()))% used", "\(Int($0.percent.rounded()))% 사용")) }
+        }
+    }
+}
+
+struct CharacterTab: View {
+    @ObservedObject var m: SettingsModel
+
+    var body: some View {
+        Form {
+            Section(tr("Character", "캐릭터")) {
+                HStack(spacing: 14) {
+                    ForEach(Walker.allCases, id: \.self) { w in
+                        let on = m.app.state.walker == w
+                        Button { m.app.setWalker(w) } label: {
+                            VStack(spacing: 10) {
+                                PixelArt(rows: w.frame(0), colors: ["#": w.color], dot: 5)
+                                    .frame(maxWidth: .infinity).frame(height: 84)
+                                    .background(Color(Palette.bg), in: RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(on ? Color.accentColor : .clear, lineWidth: 3))
+                                Text(w.title).fontWeight(on ? .semibold : .regular)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Section {
+                Toggle(tr("Claude Code speech bubbles", "Claude Code 말풍선"), isOn: Binding(get: { m.bubbles }, set: m.setBubbles))
+            } footer: {
+                Text(tr("Shows when Claude Code is waiting for you or has finished. Adds hooks to ~/.claude/settings.json and keeps your other settings.",
+                        "Claude Code가 답을 기다리거나 작업을 마치면 알려줍니다. ~/.claude/settings.json에 훅을 추가하며 다른 설정은 그대로 둡니다."))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: width).frame(maxHeight: .infinity)
+    }
+}
+
+struct AboutTab: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
+            Text("PixelDesk").font(.title2.bold())
+            Text(tr("Version \(version)", "버전 \(version)")).foregroundStyle(.secondary)
+            Link("GitHub", destination: URL(string: "https://github.com/rebel-byungchul/pixeldesk")!)
+            Text(tr("MIT License. An unofficial project, not affiliated with Anthropic, OpenAI or Google.",
+                    "MIT 라이선스. Anthropic, OpenAI, Google과 관계없는 비공식 프로젝트입니다."))
+                .font(.caption).foregroundStyle(.secondary).padding(.top, 8)
+        }
+        .frame(width: width).frame(maxHeight: .infinity)
+    }
+
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–" }
+}

@@ -1,0 +1,240 @@
+import AppKit
+import SwiftUI
+
+/// settings.json을 고치는 일은 hooks.sh가 맡는다.
+enum Hooks {
+    static func run(_ command: String) -> Int32? {
+        guard let script = Bundle.main.url(forResource: "hooks", withExtension: "sh") else { return nil }
+        return exitCode(script, [command], timeout: 10)
+    }
+}
+
+/// 설정 창과 오른쪽 클릭 메뉴가 부르는 동작
+extension App {
+    func contextMenu() -> NSMenu {
+        let m = NSMenu()
+        m.addItem(withTitle: tr("Settings…", "설정…"), action: #selector(showSettings), keyEquivalent: ",").target = self
+        m.addItem(withTitle: tr("Refresh Now", "지금 새로고침"), action: #selector(refreshUsage), keyEquivalent: "").target = self
+        m.addItem(.separator())
+        m.addItem(withTitle: tr("Quit PixelDesk", "PixelDesk 종료"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        return m
+    }
+
+    /// 메뉴 막대에는 보이지 않지만, 설정 창에서 복사·붙여넣기 같은 단축키가 동작하려면 필요하다.
+    func mainMenu() -> NSMenu {
+        let bar = NSMenu(), app = NSMenu(), edit = NSMenu(title: tr("Edit", "편집"))
+        app.addItem(withTitle: tr("Settings…", "설정…"), action: #selector(showSettings), keyEquivalent: ",").target = self
+        app.addItem(withTitle: tr("Close", "닫기"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        app.addItem(withTitle: tr("Quit PixelDesk", "PixelDesk 종료"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        edit.addItem(withTitle: tr("Undo", "실행 취소"), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: tr("Cut", "오려두기"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: tr("Copy", "복사"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: tr("Paste", "붙여넣기"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: tr("Select All", "모두 선택"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        for sub in [app, edit] { bar.addItem(withTitle: sub.title, action: nil, keyEquivalent: "").submenu = sub }
+        return bar
+    }
+
+    @objc func showSettings() { openSettings(nil) }
+
+    /// 닫으면 창을 버려 평소에는 아무 일도 하지 않게 한다.
+    func openSettings(_ tab: SettingsWindow.Tab?) {
+        let s = settings ?? SettingsWindow(self) { [weak self] in self?.settings = nil }
+        settings = s
+        s.show(tab, avoiding: window)
+    }
+
+    /// 위젯과 설정 창에 바로 반영한다.
+    func changed() {
+        if timer != nil { frame() }
+        settings?.model.changed()
+    }
+
+    func setScreen(_ name: String?) { Placement.screen = name; place(); changed() }
+    func setWalker(_ w: Walker) { Walker.selected = w; state.walker = w; changed() }
+
+    // MARK: 계정
+
+    /// 상태 점의 색과 설명
+    func status(_ a: Account) -> (text: String, color: Color) {
+        let v = state.usage.values[a.id]
+        if logins[a] != nil { return (tr("Logging in", "로그인 중"), .yellow) }
+        if state.accounts.hidden.contains(a.id) { return (tr("Hidden, not checked", "숨김, 조회하지 않음"), .gray) }
+        if v?.missingCLI == true { return (tr("The \(a.kind.rawValue) command was not found", "\(a.kind.rawValue) 명령을 찾지 못함"), .red) }
+        if v?.needsLogin == true { return (tr("Login needed", "로그인 필요"), .yellow) }
+        if let p = problems[a.id] { return (p, state.usage.failed(a.id) ? .red : .yellow) }
+        return v == nil ? (tr("Checking…", "조회 중…"), .gray) : (tr("Connected", "연결됨"), .green)
+    }
+
+    func lastUpdated(_ a: Account) -> String? {
+        guard let t = state.usage.values[a.id]?.limits.first?.updatedAt else { return nil }
+        let f = DateFormatter(); f.dateStyle = Calendar.current.isDateInToday(t) ? .none : .short; f.timeStyle = .short
+        f.locale = Locale(identifier: tr("en_US", "ko_KR"))
+        return f.string(from: t)
+    }
+
+    /// 그릴 수 있는 글자가 없으면 바꾸지 않고 false
+    func setAlias(_ a: Account, _ text: String) -> Bool {
+        let blank = text.trimmingCharacters(in: .whitespaces).isEmpty, name = Label.drawable(text)
+        guard blank || name != nil else { return false }
+        state.accounts.aliases[a.id] = name.map { Label.short($0, 16) }
+        state.accounts.save(); changed()
+        return true
+    }
+
+    /// 숨긴 계정은 조회하지 않고, 켜면 바로 조회한다.
+    func show(_ a: Account, _ on: Bool) {
+        if on { state.accounts.hidden.remove(a.id) } else { state.accounts.hidden.insert(a.id) }
+        state.accounts.save()
+        if on { state.usage.failures[a.id] = 0; refresh(a) }
+        changed()
+    }
+
+    @discardableResult
+    func add(_ k: Account.Kind) -> Account? {
+        guard CLI.find(k.rawValue) != nil else { missing(k); return nil }
+        let a = state.accounts.add(k, taken: Set(AccountList.folders.map(\.lastPathComponent)))
+        state.accounts.save()
+        // 터미널 로그인을 공유하는 계정은 이미 로그인되어 있을 수 있다.
+        if a.shared { refresh(a) } else { startLogin(a) }
+        changed()
+        return a
+    }
+
+    func remove(_ a: Account) {
+        let title = state.accounts.title(a)
+        let text = a.shared ? tr("Your terminal login stays as it is.", "터미널에서 쓰는 로그인은 그대로 남습니다.")
+            : tr("This also logs out the copy PixelDesk keeps. Your terminal login is not affected.",
+                 "PixelDesk가 따로 보관한 로그인도 로그아웃합니다. 터미널에서 쓰는 로그인에는 영향이 없습니다.")
+        confirm(tr("Remove \(title)?", "\(title)을(를) 제거할까요?"), text, tr("Remove", "제거"), destructive: true) { self.removeNow(a) }
+    }
+
+    func removeNow(_ a: Account) {
+        logins.removeValue(forKey: a)?.terminate()
+        state.accounts.remove(a); state.accounts.save()
+        problems[a.id] = nil
+        state.usage.values[a.id] = nil; state.usage.failures[a.id] = nil; state.usage.orgs[a.id] = nil
+        saveNames()
+        watcher.forget(a.id)
+        UserDefaults.standard.set(watcher.saved, forKey: "lastLimits")
+        changed()
+        guard !a.shared else { return }
+        queue(a).async {
+            a.logout()
+            try? FileManager.default.trashItem(at: a.dir, resultingItemURL: nil)
+        }
+    }
+
+    func login(_ a: Account) {
+        let title = state.accounts.title(a)
+        if let v = state.usage.values[a.id], v.week != nil, !v.needsLogin {
+            let text = a.shared ? tr("Logging in again also changes the \(title) account you use in the terminal.",
+                                     "다시 로그인하면 터미널에서 쓰는 \(title) 계정도 함께 바뀝니다.") : tr("Log in again?", "다시 로그인할까요?")
+            confirm(tr("\(title) is already logged in", "\(title)에 이미 로그인되어 있습니다"), text, tr("Log In Again", "다시 로그인")) { self.startLogin(a) }
+        } else { startLogin(a) }
+    }
+
+    static var loginLimit: TimeInterval = 600
+
+    func startLogin(_ a: Account) {
+        guard let tool = a.cli else { return missing(a.kind) }
+        logins[a]?.terminate(); expired.remove(a)
+        let p = a.loginProcess(tool)
+        logins[a] = p
+        p.terminationHandler = { [weak self] p in
+            DispatchQueue.main.async {
+                guard let self, self.logins[a] === p else { return } // 다시 누른 경우 이전 시도는 무시
+                self.logins[a] = nil
+                if self.expired.remove(a) != nil { self.refresh(a) } else { self.finishLogin(a) }
+                self.changed()
+            }
+        }
+        do {
+            try p.run()
+            // 브라우저를 그냥 닫으면 CLI가 끝없이 기다리므로 정리한다.
+            DispatchQueue.main.asyncAfter(deadline: .now() + App.loginLimit) { [weak self, weak p] in
+                guard let self, let p, self.logins[a] === p else { return }
+                self.cancelLogin(a)
+            }
+        } catch {
+            logins[a] = nil
+            alert(tr("Could not start the login", "로그인을 시작하지 못했습니다"), error.localizedDescription)
+        }
+    }
+
+    /// 실패 안내 없이 조용히 끝낸다.
+    func cancelLogin(_ a: Account) {
+        guard let p = logins[a] else { return }
+        expired.insert(a)
+        _ = stop(p, after: 0)
+    }
+
+    func finishLogin(_ a: Account) {
+        let others = state.accounts.of(.claude).filter { $0 != a }
+        queue(a).async {
+            var problem: String?, ok = true
+            let failed = tr("The login did not finish. Please try again.", "로그인이 완료되지 않았습니다. 다시 시도해 주세요.")
+            if a.kind == .claude, let tool = a.cli {
+                let me = try? ClaudeReader.status(a, tool)
+                if me?.signedIn != true { problem = failed; ok = false }
+                else if others.contains(where: { (try? ClaudeReader.status($0, tool))?.identity == me?.identity }) {
+                    problem = tr("Another Claude entry already uses this account. To see a different one, switch account or organization in the browser and log in again.",
+                                 "다른 Claude 칸과 같은 계정입니다. 다른 계정을 보려면 브라우저에서 계정이나 조직을 바꾼 뒤 다시 로그인해 주세요.")
+                }
+            } else if a.signedIn() == false { problem = failed; ok = false }
+            DispatchQueue.main.async {
+                guard self.state.accounts.all.contains(a) else { return }
+                // 로그인한 계정은 숨겨져 있었더라도 보여준다.
+                self.state.usage.values[a.id]?.org = nil // 조직이 바뀌었을 수 있다
+                if ok { self.show(a, true) } else { self.refresh(a) }
+                if let problem { self.alert(tr("Check the \(self.state.accounts.title(a)) login", "\(self.state.accounts.title(a)) 로그인을 확인해 주세요"), problem) }
+            }
+        }
+    }
+
+    func missing(_ k: Account.Kind) {
+        alert(tr("The \(k.rawValue) command was not found", "\(k.rawValue) 명령을 찾지 못했습니다"),
+              tr("Install the official CLI first. If it is in an unusual folder, enter that folder under General > CLI folder.", "공식 CLI를 먼저 설치해 주세요. 흔하지 않은 폴더에 설치했다면 일반 > CLI 폴더에 그 폴더를 입력하세요."))
+    }
+
+    // MARK: 말풍선
+
+    /// done: 바꿨거나 취소했을 때 부른다.
+    func setHooks(_ on: Bool, done: @escaping () -> Void) {
+        guard on else { applyHooks(false); return done() }
+        confirm(tr("Turn on speech bubbles?", "말풍선을 켤까요?"),
+                tr("This adds hooks to ~/.claude/settings.json. Your other settings are kept, and a backup is saved next to it. Only a session ID, its state and the project folder name are stored on this Mac, never your conversation.",
+                   "~/.claude/settings.json에 훅을 추가합니다. 다른 설정은 그대로 두고, 옆에 백업을 만듭니다. 세션 ID, 상태, 프로젝트 폴더 이름만 이 Mac에 저장하고 대화 내용은 저장하지 않습니다."),
+                tr("Turn On", "켜기"), cancelled: done) { self.applyHooks(true); done() }
+    }
+
+    private func applyHooks(_ on: Bool) {
+        switch Hooks.run(on ? "install" : "remove") {
+        case 0: break
+        case 3: alert(tr("jq is required", "jq가 필요합니다"), "brew install jq")
+        case 2: alert(tr("Settings were not changed", "설정을 바꾸지 못했습니다"),
+                      tr("Could not read or write ~/.claude/settings.json.", "~/.claude/settings.json을 읽거나 쓸 수 없습니다."))
+        default: alert(tr("Settings were not changed", "설정을 바꾸지 못했습니다"), "hooks.sh")
+        }
+    }
+
+    // MARK: 안내 창
+
+    /// 위젯이 화면을 덮고 있어도 가려지지 않게 항상 설정 창에 붙여서 띄운다.
+    private func sheet(_ al: NSAlert, _ then: @escaping (NSApplication.ModalResponse) -> Void) {
+        openSettings(nil)
+        al.beginSheetModal(for: settings!.window, completionHandler: then)
+    }
+
+    func alert(_ title: String, _ text: String) {
+        let al = NSAlert(); al.messageText = title; al.informativeText = text
+        sheet(al) { _ in }
+    }
+
+    func confirm(_ title: String, _ text: String, _ action: String, destructive: Bool = false, cancelled: @escaping () -> Void = {}, then: @escaping () -> Void) {
+        let al = NSAlert(); al.messageText = title; al.informativeText = text
+        al.addButton(withTitle: action).hasDestructiveAction = destructive
+        al.addButton(withTitle: tr("Cancel", "취소"))
+        sheet(al) { $0 == .alertFirstButtonReturn ? then() : cancelled() }
+    }
+}
