@@ -58,13 +58,13 @@ struct Account: Hashable {
         }
     }
 
-    /// 조회에 실패하면 nil
-    func usage() -> AccountUsage? {
+    /// 조회에 실패하면 nil. knownOrg: 지난 조회에서 확인한 조직 이름
+    func usage(knownOrg: String? = nil) -> AccountUsage? {
         guard let tool = cli else { return AccountUsage(missingCLI: true) }
         prepare()
         let u: AccountUsage?
         switch kind {
-        case .claude: return ClaudeReader.usage(self, tool)
+        case .claude: return ClaudeReader.usage(self, tool, knownOrg: knownOrg)
         case .codex: u = CodexReader.read(self, tool)
         case .agy: u = AgyReader.read(self, tool)
         }

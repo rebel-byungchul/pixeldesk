@@ -52,7 +52,7 @@ The menu is in Korean on Korean systems and in English otherwise.
 The mascot falls asleep when the CPU is idle and runs when it is above 80%.
 
 ## Where the numbers come from
-Every 3 minutes, without using any tokens. The app itself never reads your login tokens; it only runs the official CLIs.
+Every 3 minutes, without using any tokens. Everything pauses while the widget is hidden or the screens are asleep. The app itself never reads your login tokens; it only runs the official CLIs.
 
 | Service | Source |
 |---|---|

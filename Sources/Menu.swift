@@ -8,7 +8,10 @@ final class Item: NSMenuItem {
         self.run = run
         target = self; state = on ? .on : .off
     }
-    @objc private func fire() { run() }
+    @objc private func fire() {
+        run()
+        (NSApp.delegate as? App)?.frame() // 쉬는 중에도 바로 반영
+    }
 }
 
 /// settings.json을 고치는 일은 hooks.sh가 맡는다.
@@ -141,6 +144,7 @@ extension App: NSMenuDelegate {
             DispatchQueue.main.async {
                 guard self.state.accounts.all.contains(a) else { return }
                 // 로그인한 계정은 숨겨져 있었더라도 보여준다.
+                self.state.usage.values[a.id]?.org = nil // 조직이 바뀌었을 수 있다
                 if ok { self.show(a, true) } else { self.refresh(a) }
                 if let problem { self.alert(tr("Check the \(self.state.accounts.title(a)) login", "\(self.state.accounts.title(a)) 로그인을 확인해 주세요"), problem) }
             }

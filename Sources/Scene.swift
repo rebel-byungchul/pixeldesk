@@ -23,16 +23,38 @@ struct SceneState {
     var celebrating: Bool { now < celebrateUntil }
     /// 깜빡이는 칸과 끝나는 시각
     var blink: [String: Date] = [:]
+    var blinking: Bool { blink.values.contains { now < $0 } }
 }
 
 enum Scene {
+    /// 캐릭터, 말풍선, 색종이가 움직이는 줄. 이 띠만 초당 8번 그리고 나머지는 내용이 바뀔 때만 그린다.
+    static let stage = 51..<65
+
     static func render(_ s: SceneState) -> Canvas {
+        var c = base(s)
+        c.paste(walker(s))
+        return c
+    }
+
+    /// 띠를 뺀 나머지. 바뀌는 조건은 BaseKey에 모두 들어 있어야 한다.
+    static func base(_ s: SceneState) -> Canvas {
         var c = Canvas(background: Palette.bg)
         clock(&c, s.now)
-        walker(&c, s)
+        c.rect(6, 65, 228, 1, Palette.panel)
+        for x in stride(from: 14, to: 232, by: 23) { c.rect(x, 67, 3, 1, Palette.panel) }
         system(&c, s.stats)
         ai(&c, s)
         return c
+    }
+
+    struct BaseKey: Equatable {
+        var second: Int, half: Int, stats: SystemStats, usage: Usage, accounts: AccountList, blink: [String: Date]
+
+        init(_ s: SceneState) {
+            let t = s.now.timeIntervalSinceReferenceDate
+            second = Int(t); half = s.blinking ? Int(t * 2) : 0
+            stats = s.stats; usage = s.usage; accounts = s.accounts; blink = s.blink
+        }
     }
 
     private static func clock(_ c: inout Canvas, _ now: Date) {
@@ -45,9 +67,13 @@ enum Scene {
         c.textRight(String(format: "%02d/%02d", d.month!, d.day!), 231, 25, Palette.text, scale: 2)
     }
 
-    private static func walker(_ c: inout Canvas, _ s: SceneState) {
-        c.rect(6, 65, 228, 1, Palette.panel)
-        for x in stride(from: 14, to: 232, by: 23) { c.rect(x, 67, 3, 1, Palette.panel) }
+    static func walker(_ s: SceneState) -> Canvas {
+        var c = Canvas(background: Palette.bg, rows: stage)
+        drawWalker(&c, s)
+        return c
+    }
+
+    private static func drawWalker(_ c: inout Canvas, _ s: SceneState) {
         let x = Int(s.walkerX), running = s.mood.kind == .run && !s.calling
         let hop = running || s.celebrating || (s.calling && s.walker == .cat)
         let y = hop && s.step % 2 == 1 ? 54 : 55

@@ -20,6 +20,20 @@ struct LimitWatcher {
 struct SessionStatus: Equatable {
     var waiting = 0, done = 0, working = 0
 
+    /// 폴더가 그대로면 파일을 다시 읽지 않는다. 시간이 지나 사라지는 표시가 있어 10초마다는 읽는다.
+    struct Cache {
+        private var changed: Date?, readAt = Date.distantPast, dismissed = Date.distantPast, value = SessionStatus()
+
+        mutating func read(now: Date = Date(), dismissed: Date, dir: URL = dir) -> SessionStatus {
+            var st = stat()
+            let m = stat(dir.path, &st) == 0 ? Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9) : nil
+            if m == changed, dismissed == self.dismissed, (0..<10).contains(now.timeIntervalSince(readAt)) { return value }
+            changed = m; readAt = now; self.dismissed = dismissed
+            value = SessionStatus.read(now: now, dismissed: dismissed, dir: dir)
+            return value
+        }
+    }
+
     static let dir = supportDir.appendingPathComponent("sessions")
 
     /// 비정상 종료된 세션이 남지 않도록 오래된 상태는 무시한다. dismissed 이전의 완료 표시는 숨긴다.

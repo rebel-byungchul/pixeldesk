@@ -19,6 +19,6 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 P
-swiftc -O -enable-bare-slash-regex Sources/*.swift -o "$APP/Contents/MacOS/PixelDesk"
+swiftc -O -wmo -enable-bare-slash-regex Sources/*.swift -o "$APP/Contents/MacOS/PixelDesk"
 codesign --force --sign - "$APP"
 echo "OK: $PWD/$APP"

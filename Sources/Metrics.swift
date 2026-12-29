@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-struct SystemStats { var cpu = 0.0, mem = 0.0, down = 0.0, up = 0.0 }
+struct SystemStats: Equatable { var cpu = 0.0, mem = 0.0, down = 0.0, up = 0.0 }
 
 /// 자식 프로세스를 실행해 stdout을 돌려준다. timeout이 지나면 종료시킨다.
 func runTool(_ url: URL, _ args: [String], env: [String: String]? = nil, cwd: URL? = nil, timeout: TimeInterval,
@@ -35,14 +35,17 @@ func exitCode(_ url: URL, _ args: [String], env: [String: String]? = nil, timeou
 /// CPU·메모리·네트워크. 호출 간 차이로 비율과 속도를 계산한다. nettop을 기다리므로 메인 스레드 밖에서 부른다.
 final class SystemSampler {
     private var lastCPU: (busy: UInt32, total: UInt32)?
-    private var lastNet: [String: (rx: Double, tx: Double)] = [:]
+    private var lastNet: [String: (rx: Double, tx: Double, seen: TimeInterval)] = [:]
+    private var rate = (0.0, 0.0)
     private var lastTime: TimeInterval?
     private let host = mach_host_self()
 
-    func sample() -> SystemStats {
+    /// network가 false면 외부 도구를 실행하지 않고 지난 속도를 그대로 쓴다.
+    func sample(network measure: Bool = true) -> SystemStats {
         var s = SystemStats()
         s.cpu = cpu(); s.mem = memory()
-        (s.down, s.up) = network()
+        if measure { rate = network() }
+        (s.down, s.up) = rate
         return s
     }
 
@@ -84,10 +87,12 @@ final class SystemSampler {
             let f = line.split(separator: ",", omittingEmptySubsequences: false) // 이름.pid,수신,송신,
             guard f.count >= 4, let i = Double(f[f.count - 3]), let o = Double(f[f.count - 2]) else { continue }
             let key = f.dropLast(3).joined(separator: ",")
-            let l = lastNet[key] ?? (0, 0)
+            let l = lastNet[key] ?? (0, 0, 0)
             rx += max(0, i - l.rx); tx += max(0, o - l.tx)
-            lastNet[key] = (i, o) // 목록에서 빠졌다 돌아와도 튀지 않도록 지우지 않는다
+            lastNet[key] = (i, o, t)
         }
+        // 목록에서 빠졌다 돌아와도 튀지 않도록 한동안 기억하되, 끝난 프로세스가 계속 쌓이지 않게 한다.
+        if lastNet.count > 500 { lastNet = lastNet.filter { t - $0.value.seen < 3600 } }
         defer { lastTime = t }
         guard let lt = lastTime, t > lt else { return (0, 0) }
         return (rx / (t - lt), tx / (t - lt))

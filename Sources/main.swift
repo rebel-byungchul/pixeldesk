@@ -25,11 +25,40 @@ final class PixelView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.magnificationFilter = .nearest
-        layer?.contentsGravity = .resizeAspect
         layer?.backgroundColor = CGColor(red: 0x12 / 255, green: 0x12 / 255, blue: 0x1F / 255, alpha: 1)
+        for l in [base, stage] {
+            l.magnificationFilter = .nearest
+            l.contentsGravity = .resize
+            layer?.addSublayer(l)
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// 캐릭터가 움직이는 띠(stage)를 나머지 화면(base) 위에 겹쳐, 움직일 때 그 띠만 바꾼다.
+    private let base = CALayer(), stage = CALayer()
+    private var baseKey: Scene.BaseKey?, stageCanvas: Canvas?
+
+    override func layout() {
+        super.layout()
+        let k = min(bounds.width / CGFloat(Canvas.width), bounds.height / CGFloat(Canvas.height))
+        let size = CGSize(width: CGFloat(Canvas.width) * k, height: CGFloat(Canvas.height) * k)
+        let o = CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        base.frame = CGRect(origin: o, size: size)
+        stage.frame = CGRect(x: o.x, y: o.y + CGFloat(Canvas.height - Scene.stage.upperBound) * k,
+                             width: size.width, height: CGFloat(Scene.stage.count) * k)
+        CATransaction.commit()
+    }
+
+    /// 달라진 부분만 다시 그린다.
+    func show(_ s: SceneState) {
+        let key = Scene.BaseKey(s), walker = Scene.walker(s)
+        guard key != baseKey || walker != stageCanvas else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if key != baseKey { base.contents = Scene.base(s).image(); baseKey = key }
+        if walker != stageCanvas { stage.contents = walker.image(); stageCanvas = walker }
+        CATransaction.commit()
+    }
 
     var onClick: () -> Void = {}
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -49,7 +78,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let agyQueue = DispatchQueue(label: "agy", qos: .utility)
     var state = SceneState()
     var timer: Timer?
-    var tick = 0
+    var resting = false, screensAsleep = false
+    var nextStats = Date.distantPast, nextNetwork = Date.distantPast, nextUsage = Date.distantPast, nextStatus = Date.distantPast
+    var sessions = SessionStatus.Cache()
     var watcher = LimitWatcher()
     var dismissed = Date.distantPast
     var pending: Set<Account> = []
@@ -65,9 +96,29 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(place),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         state.usage.orgs = UserDefaults.standard.dictionary(forKey: "names") as? [String: String] ?? [:]
-        refreshStats(); refreshUsage()
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(self, selector: #selector(screensSlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        ws.addObserver(self, selector: #selector(screensWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
         place()
-        let t = Timer(timeInterval: 0.125, repeats: true) { [weak self] _ in self?.frame() }
+    }
+
+    @objc func screensSlept() { screensAsleep = true; updateTimer() }
+    @objc func screensWoke() {
+        screensAsleep = false
+        nextUsage = max(nextUsage, Date() + 5) // 네트워크가 다시 연결될 틈을 준다
+        updateTimer()
+    }
+
+    /// 보이지 않으면 완전히 멈추고, 캐릭터가 자는 동안은 1초에 한 번만 움직인다.
+    func updateTimer() {
+        guard window.isVisible, !screensAsleep else { timer?.invalidate(); timer = nil; return }
+        let rest = state.asleep && !state.blinking
+        if timer != nil, rest == resting { return }
+        timer?.invalidate(); resting = rest
+        // 쉴 때는 시계가 제때 바뀌도록 초가 바뀌는 순간에 맞춘다.
+        let now = Date.timeIntervalSinceReferenceDate
+        let t = Timer(fire: Date(timeIntervalSinceReferenceDate: rest ? floor(now) + 1.01 : now + 0.01),
+                      interval: rest ? 1 : 0.125, repeats: true) { [weak self] _ in self?.frame() }
         t.tolerance = 0.03
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -76,7 +127,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 고른 모니터가 빠지면 숨고, 다시 꽂으면 돌아온다.
     @objc func place() {
         if let name = Placement.screen {
-            guard let s = NSScreen.screens.first(where: { $0.localizedName == name }) else { window.orderOut(nil); return }
+            guard let s = NSScreen.screens.first(where: { $0.localizedName == name }) else { window.orderOut(nil); updateTimer(); return }
             window.level = .statusBar // 이 모니터에 뜨는 메뉴 막대까지 덮는다
             window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
             window.hasShadow = false
@@ -95,6 +146,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.setFrame(f, display: true)
         }
         window.orderFrontRegardless()
+        updateTimer()
     }
 
     func windowDidMove(_ n: Notification) {
@@ -109,8 +161,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func refreshStats() {
+        // 네트워크 측정은 외부 도구를 실행하므로, 쉬는 동안은 절반만 한다.
+        let now = Date(), network = now >= nextNetwork || nextNetwork > now + 4
+        if network { nextNetwork = now + (resting ? 3.9 : 1.9) }
         statsQueue.async {
-            let s = self.sampler.sample()
+            let s = self.sampler.sample(network: network)
             DispatchQueue.main.async { self.state.stats = s; self.state.mood.update(cpu: s.cpu) }
         }
     }
@@ -122,8 +177,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func refresh(_ a: Account) {
         guard pending.insert(a).inserted else { return } // 계정이 많아 느리면 조회가 쌓이지 않게 한다
+        let last = state.usage.values[a.id], known = last?.week != nil || last?.fiveHour != nil ? last?.org : nil
         queue(a).async {
-            let u = a.usage()
+            let u = a.usage(knownOrg: known)
             DispatchQueue.main.async {
                 self.pending.remove(a)
                 guard self.state.accounts.shown.contains(a) else { return } // 조회 중에 숨기거나 제거한 계정
@@ -150,17 +206,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    func refreshStatus() { state.status = SessionStatus.read(dismissed: dismissed) }
+    func refreshStatus() { state.status = sessions.read(dismissed: dismissed) }
 
     func applicationWillTerminate(_ n: Notification) { logins.values.forEach { $0.terminate() } }
 
     func frame() {
-        tick += 1
-        if tick % 16 == 0 { refreshStats() }     // 2초
-        if tick % 1440 == 0 { refreshUsage() }    // 3분
+        let now = Date()
+        /// 때가 됐는지. 시계가 뒤로 바뀌어도 멈추지 않는다.
+        func due(_ next: inout Date, every t: TimeInterval) -> Bool {
+            guard now >= next || next > now + t + 5 else { return false }
+            next = now + t - 0.06 // 타이머 오차로 한 박자 밀리지 않게 한다
+            return true
+        }
+        if due(&nextStats, every: 2) { refreshStats() }
+        if due(&nextUsage, every: 180) { refreshUsage() }
         guard window.isVisible else { return }
-        if tick % 8 == 0 { refreshStatus() }      // 1초
-        state.now = Date()
+        if due(&nextStatus, every: 1) { refreshStatus() }
+        state.now = now
         if state.calling {
             state.stride += 0.3
         } else if !state.asleep {
@@ -169,9 +231,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if state.walkerX > Double(Canvas.width) { state.walkerX = -16 }
             state.stride += min(1, 0.25 + state.stats.cpu * 0.75)
         }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        view.layer?.contents = Scene.render(state).image()
-        CATransaction.commit()
+        view.show(state)
+        updateTimer()
     }
 }
 

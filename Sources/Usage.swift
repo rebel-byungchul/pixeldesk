@@ -1,16 +1,16 @@
 import Foundation
 
-struct Limit {
+struct Limit: Equatable {
     var percent: Double, resetsAt: Date?, updatedAt: Date
     var window = ""
 }
 
 /// Codex와 agy는 한도가 하나뿐이라 week만 쓴다(기간 이름은 Limit.window).
 /// org: 팀 계정이면 조직 이름, 개인 계정이나 로그아웃 상태면 "", 확인하지 못했으면 nil
-struct AccountUsage { var fiveHour: Limit?, week: Limit?, fable: Limit?, needsLogin = false, missingCLI = false, org: String? }
+struct AccountUsage: Equatable { var fiveHour: Limit?, week: Limit?, fable: Limit?, needsLogin = false, missingCLI = false, org: String? }
 
 /// 모두 계정 id로 찾는다.
-struct Usage {
+struct Usage: Equatable {
     var values: [String: AccountUsage] = [:]
     /// 연속으로 조회에 실패한 횟수
     var failures: [String: Int] = [:]
@@ -35,16 +35,23 @@ enum ClaudeReader {
                      identity: "\(j["orgId"] as? String ?? "") \(j["email"] as? String ?? "")")
     }
 
-    /// `/usage`는 CLI 내부 명령이라 토큰을 소비하지 않는다.
-    static func usage(_ a: Account, _ tool: URL) -> AccountUsage? {
+    /// 조직 이름을 이미 알면(knownOrg) 로그인 확인을 건너뛰고, 조회가 안 될 때만 확인한다.
+    static func usage(_ a: Account, _ tool: URL, knownOrg: String?) -> AccountUsage? {
+        if let knownOrg, var u = limits(a, tool) { u.org = knownOrg; return u }
         guard let login = status(a, tool) else { return nil }
         guard login.signedIn else { return AccountUsage(needsLogin: true, org: "") }
+        guard knownOrg == nil, var u = limits(a, tool) else { return nil }
+        u.org = login.org
+        return u
+    }
+
+    /// `/usage`는 CLI 내부 명령이라 토큰을 소비하지 않는다.
+    private static func limits(_ a: Account, _ tool: URL) -> AccountUsage? {
         guard let d = runTool(tool, ["-p", "/usage", "--output-format", "json", "--no-session-persistence",
                                      "--setting-sources", "", "--strict-mcp-config"], env: a.env(tool), cwd: a.dir, timeout: 40),
               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
               let text = j["result"] as? String else { return nil }
-        var u = ClaudeUsageText.parse(text, now: Date())
-        u.org = login.org
+        let u = ClaudeUsageText.parse(text, now: Date())
         return u.fiveHour == nil && u.week == nil ? nil : u
     }
 }
