@@ -69,7 +69,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// 실패한 조회는 이전 값을 그대로 두고, 오래되면 화면에서 흐려진다.
-    @objc func refreshUsage() { Service.allCases.forEach(refresh) }
+    @objc func refreshUsage() { state.shown.forEach(refresh) }
 
     func queue(_ s: Service) -> DispatchQueue { s == .codex ? codexQueue : s == .agy ? agyQueue : claudeQueue }
 
@@ -97,6 +97,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func finish(_ s: Service, _ ok: Bool, _ org: String?, _ apply: @escaping () -> Void) {
         DispatchQueue.main.async {
             self.state.usage.failures[s] = ok ? 0 : self.state.usage.failures[s, default: 0] + 1
+            guard self.state.shown.contains(s) else { return } // 조회 중에 끈 계정
             if ok { apply() }
             if let org {
                 self.state.usage.orgs[s] = org.isEmpty ? nil : org
@@ -134,6 +135,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             i.target = self; i.representedObject = s.rawValue
         }
         m.addItem(.separator())
+        let accounts = NSMenu()
+        accounts.delegate = self
+        for s in Service.allCases {
+            let i = accounts.addItem(withTitle: "", action: #selector(toggleAccount(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = s.rawValue
+        }
+        m.addItem(withTitle: "표시할 계정", action: nil, keyEquivalent: "").submenu = accounts
         let walkers = NSMenu()
         walkers.delegate = self
         for w in Walker.allCases {
@@ -151,11 +159,24 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for i in m.items {
             guard let id = i.representedObject as? String else { continue }
             if let s = Service(rawValue: id) {
-                i.title = s.title + (state.usage.orgs[s].map { " (\($0))" } ?? "") + " 로그인…"
-                i.state = showsValue(s) ? .on : .off
+                let name = s.title + (state.usage.orgs[s].map { " (\($0))" } ?? ""), toggle = i.action == #selector(toggleAccount(_:))
+                i.title = toggle ? name : name + " 로그인…"
+                i.state = (toggle ? state.shown.contains(s) : showsValue(s)) ? .on : .off
             }
             if let w = Walker(rawValue: id) { i.state = w == state.walker ? .on : .off }
         }
+    }
+
+    @objc func toggleAccount(_ item: NSMenuItem) {
+        guard let s = (item.representedObject as? String).flatMap(Service.init) else { return }
+        show(s, !state.shown.contains(s))
+    }
+
+    /// 끈 계정은 조회하지 않고, 켜면 바로 조회한다.
+    func show(_ s: Service, _ on: Bool) {
+        if on { state.shown.insert(s) } else { state.shown.remove(s) }
+        Service.shown = state.shown
+        if on { state.usage.failures[s] = 0; refresh(s) }
     }
 
     @objc func chooseWalker(_ item: NSMenuItem) {
@@ -198,7 +219,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             } else if s.signedIn() == false { problem = "로그인이 완료되지 않았습니다. 다시 시도해 주세요." }
             DispatchQueue.main.async {
-                self.refresh(s)
+                // 로그인한 계정은 꺼져 있었더라도 보여준다.
+                if problem == nil { self.show(s, true) } else if self.state.shown.contains(s) { self.refresh(s) }
                 if let problem { self.alert("\(s.title) 로그인을 확인해 주세요", problem) }
             }
         }
@@ -236,7 +258,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 /// --snapshot out.png [demo|empty] : 창 없이 한 장 그려 저장 (디자인 확인용)
 func snapshot(_ path: String, _ mode: String?) {
     var s = SceneState()
-    // 디자인 확인용: -walker cat -mood sleep|walk|run -status waiting|done|working -celebrate YES
+    // 디자인 확인용: -walker cat -mood sleep|walk|run -status waiting|done|working -celebrate YES -accounts '(claude1,codex)'
     s.mood = Mood(UserDefaults.standard.string(forKey: "mood").flatMap(Mood.Kind.init) ?? .walk)
     switch UserDefaults.standard.string(forKey: "status") {
     case "waiting": s.status.waiting = 2
@@ -258,8 +280,10 @@ func snapshot(_ path: String, _ mode: String?) {
     } else if mode != "empty" {
         let sm = SystemSampler(); _ = sm.sample(); Thread.sleep(forTimeInterval: 1)
         s.stats = sm.sample(); 
-        for a in ClaudeAccount.allCases { s.usage.claude[a] = a.usage() }
-        s.usage.codex = CodexReader.usage() ?? SingleUsage(); s.usage.agy = AgyReader.usage() ?? SingleUsage(); s.now = Date()
+        for a in ClaudeAccount.allCases where s.shown.contains(Service(rawValue: a.rawValue)!) { s.usage.claude[a] = a.usage() }
+        if s.shown.contains(.codex) { s.usage.codex = CodexReader.usage() ?? SingleUsage() }
+        if s.shown.contains(.agy) { s.usage.agy = AgyReader.usage() ?? SingleUsage() }
+        s.now = Date()
         for a in ClaudeAccount.allCases { s.usage.orgs[Service(rawValue: a.rawValue)!] = s.usage.claude[a]?.org }
         s.usage.orgs[.codex] = s.usage.codex.org
     }

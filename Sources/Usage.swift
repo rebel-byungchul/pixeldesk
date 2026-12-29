@@ -124,6 +124,19 @@ enum ClaudeUsageText {
 enum Service: String, CaseIterable {
     case claude1, claude2, codex, agy
 
+    /// 위젯에 보여줄 계정. 고른 적이 없으면 CLI가 설치된 서비스를 보여주고, 두 번째 Claude는 로그인 폴더가 있을 때만 켠다.
+    static var shown: Set<Service> {
+        get {
+            if let saved = UserDefaults.standard.stringArray(forKey: "accounts") { return Set(saved.compactMap(Service.init)) }
+            let fm = FileManager.default
+            return Set(allCases.filter { s in
+                fm.isExecutableFile(atPath: bin(s.claude == nil ? s.rawValue : "claude").path)
+                    && (s != .claude2 || fm.fileExists(atPath: ClaudeAccount.claude2.dir.path))
+            })
+        }
+        set { UserDefaults.standard.set(allCases.filter(newValue.contains).map(\.rawValue), forKey: "accounts") }
+    }
+
     /// 메뉴에 쓰는 이름
     var title: String {
         switch self {

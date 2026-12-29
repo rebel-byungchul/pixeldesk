@@ -14,6 +14,8 @@ struct SceneState {
     /// 화면 밖에 걸쳐 있으면 안으로 들어온 뒤에 잠든다.
     var asleep: Bool { mood.kind == .sleep && status == SessionStatus() && !celebrating && (8...200).contains(walkerX) }
     var status = SessionStatus()
+    /// 위젯에 보여줄 계정
+    var shown = Service.shown
     /// 승인 대기나 완료를 알리는 중. 화면 안에 들어온 뒤에 멈춘다.
     var wantsAttention: Bool { status.waiting + status.done > 0 }
     var calling: Bool { wantsAttention && (8...216).contains(walkerX) }
@@ -124,20 +126,40 @@ enum Scene {
         c.frame(6, 74, 228, 84, Palette.panel)
         c.rect(12, 74, Canvas.textWidth("AI USED") + 4, 1, Palette.bg)
         c.text("AI USED", 14, 71, Palette.dim)
-        for (y, a, color) in [(82, ClaudeAccount.claude1, Palette.account1), (108, .claude2, Palette.account2)] {
-            let v = u.claude[a], service = Service(rawValue: a.rawValue)!
-            c.sprite(Logo.claude.rows, 12, y - 1, Logo.claude.colors)
-            c.text(name(service, 7), 23, y, color)
-            if v?.needsLogin == true { c.text("LOGIN", 23, y + 10, Palette.yellow) }
-            else if u.failed(service, hasValue: v != nil) { c.text("ERR", 23, y + 10, Palette.red) }
-            cell(&c, 66, y, "5H", cells: 10, v?.fiveHour, "\(a.rawValue).5h", s)
-            cell(&c, 112, y, "WEEK", cells: 13, v?.week, "\(a.rawValue).week", s)
-            // 초기화 시각이 주간 한도와 같으면 다시 쓰지 않는다.
-            let same = v?.fable?.resetsAt.flatMap { f in v?.week?.resetsAt.map { abs($0.timeIntervalSince(f)) < 3600 } } ?? false
-            cell(&c, 170, y, "FABLE", cells: 15, v?.fable, "\(a.rawValue).fable", s, showReset: !same)
+        let claude = ClaudeAccount.allCases.filter { s.shown.contains(Service(rawValue: $0.rawValue)!) }
+        let singles = [Service.codex, .agy].filter(s.shown.contains)
+        // Claude가 두 줄이면 나머지는 한 줄에 나란히, 아니면 한 줄씩 넓게 쓴다.
+        let paired = claude.count == 2 && singles.count == 2
+        let singleRows = paired ? 1 : singles.count, rows = claude.count + singleRows
+        guard rows > 0 else {
+            let t = "RIGHT CLICK TO ADD"
+            c.text(t, (Canvas.width - Canvas.textWidth(t)) / 2, 113, Palette.dim)
+            return
         }
-        single(&c, 12, .openAI, name(.codex, 6), "WEEK", Palette.text, u.codex, .codex, s)
-        single(&c, 124, .antigravity, name(.agy, 6), u.agy.limit?.window ?? "WEEK", Palette.blue, u.agy, .agy, s)
+        // 남는 세로 공간을 줄 사이에 고르게 나눈다.
+        let gap = Double(80 - claude.count * 22 - singleRows * 17) / Double(rows + 1)
+        var top = 78 + gap
+        for a in claude {
+            claudeRow(&c, Int(top), a, name(Service(rawValue: a.rawValue)!, 7), s)
+            top += 22 + gap
+        }
+        for (i, service) in singles.enumerated() {
+            single(&c, paired && i == 1 ? 124 : 12, Int(top), width: paired ? 104 : 216, name(service, paired ? 6 : 16), service, s)
+            if !paired { top += 17 + gap }
+        }
+    }
+
+    private static func claudeRow(_ c: inout Canvas, _ y: Int, _ a: ClaudeAccount, _ name: String, _ s: SceneState) {
+        let v = s.usage.claude[a], service = Service(rawValue: a.rawValue)!
+        c.sprite(Logo.claude.rows, 12, y - 1, Logo.claude.colors)
+        c.text(name, 23, y, a == .claude1 ? Palette.account1 : Palette.account2)
+        if v?.needsLogin == true { c.text("LOGIN", 23, y + 10, Palette.yellow) }
+        else if s.usage.failed(service, hasValue: v != nil) { c.text("ERR", 23, y + 10, Palette.red) }
+        cell(&c, 66, y, "5H", cells: 10, v?.fiveHour, "\(a.rawValue).5h", s)
+        cell(&c, 112, y, "WEEK", cells: 13, v?.week, "\(a.rawValue).week", s)
+        // 초기화 시각이 주간 한도와 같으면 다시 쓰지 않는다.
+        let same = v?.fable?.resetsAt.flatMap { f in v?.week?.resetsAt.map { abs($0.timeIntervalSince(f)) < 3600 } } ?? false
+        cell(&c, 170, y, "FABLE", cells: 15, v?.fable, "\(a.rawValue).fable", s, showReset: !same)
     }
 
     /// 화면에 쓸 값. 초기화 시각이 지난 값은 더 이상 맞지 않으므로 숫자 대신 RESET으로 표시한다.
@@ -166,14 +188,15 @@ enum Scene {
         if showReset { c.textRight(r.note, right, y + 15, Palette.dim) }
     }
 
-    private static func single(_ c: inout Canvas, _ x: Int, _ logo: Logo, _ name: String, _ window: String, _ color: UInt32,
-                               _ u: SingleUsage, _ service: Service, _ s: SceneState) {
-        let y = 137, r = Reading(u.limit, service.rawValue, s), right = x + 103
+    private static func single(_ c: inout Canvas, _ x: Int, _ y: Int, width: Int, _ name: String, _ service: Service, _ s: SceneState) {
+        let codex = service == .codex, u = codex ? s.usage.codex : s.usage.agy, logo = codex ? Logo.openAI : .antigravity
+        let window = codex ? "WEEK" : u.limit?.window ?? "WEEK"
+        let r = Reading(u.limit, service.rawValue, s), right = x + width - 1
         c.sprite(logo.rows, x, y - 1, logo.colors)
-        c.text(name, x + 11, y, color)
+        c.text(name, x + 11, y, codex ? Palette.text : Palette.blue)
         c.text(window, x + 11 + (name.count + 1) * 6, y, Palette.dim)
         if !r.hidden { c.textRight(r.percent, right, y, r.textColor) }
-        bar(&c, x, y + 10, cells: 15, r.hidden ? 0 : r.value, r.color)
+        bar(&c, x, y + 10, cells: (width - 44) / 4, r.hidden ? 0 : r.value, r.color)
         if u.needsLogin { c.textRight("LOGIN", right, y + 9, Palette.yellow) }
         else if s.usage.failed(service, hasValue: u.limit != nil) { c.textRight("ERR", right, y + 9, Palette.red) }
         else { c.textRight(r.note, right, y + 9, Palette.dim) }
