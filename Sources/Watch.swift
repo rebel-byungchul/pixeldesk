@@ -5,6 +5,12 @@ struct LimitWatcher {
     enum Event { case crossed, reset }
     private var last: [String: Limit] = [:]
 
+    /// 앱을 다시 켜도 이미 알린 한도를 또 알리지 않도록 마지막 값을 저장해 둔다.
+    init(saved: Data? = nil) { last = saved.flatMap { try? JSONDecoder().decode([String: Limit].self, from: $0) } ?? [:] }
+    var saved: Data? { try? JSONEncoder().encode(last) }
+
+    mutating func forget(_ account: String) { last = last.filter { !$0.key.hasPrefix(account + ".") } }
+
     mutating func update(_ id: String, _ limit: Limit?) -> Event? {
         guard let l = limit else { return nil }
         let old = last[id]

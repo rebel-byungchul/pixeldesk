@@ -1,13 +1,15 @@
 import Foundation
 
-struct Limit: Equatable {
+struct Limit: Equatable, Codable {
     var percent: Double, resetsAt: Date?, updatedAt: Date
     var window = ""
 }
 
 /// Codex와 agy는 한도가 하나뿐이라 week만 쓴다(기간 이름은 Limit.window).
 /// org: 팀 계정이면 조직 이름, 개인 계정이나 로그아웃 상태면 "", 확인하지 못했으면 nil
-struct AccountUsage: Equatable { var fiveHour: Limit?, week: Limit?, fable: Limit?, needsLogin = false, missingCLI = false, org: String? }
+struct AccountUsage: Equatable { var fiveHour: Limit?, week: Limit?, fable: Limit?, needsLogin = false, missingCLI = false, org: String?
+    var limits: [Limit] { [fiveHour, week, fable].compactMap { $0 } }
+}
 
 /// 모두 계정 id로 찾는다.
 struct Usage: Equatable {

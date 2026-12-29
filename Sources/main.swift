@@ -81,7 +81,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var resting = false, screensAsleep = false
     var nextStats = Date.distantPast, nextNetwork = Date.distantPast, nextUsage = Date.distantPast, nextStatus = Date.distantPast
     var sessions = SessionStatus.Cache()
-    var watcher = LimitWatcher()
+    var watcher = LimitWatcher(saved: UserDefaults.standard.data(forKey: "lastLimits"))
+    var resetsChecked = Date(), holdUntil = Date.distantPast
     var dismissed = Date.distantPast
     var pending: Set<Account> = []
     var logins: [Account: Process] = [:]
@@ -105,7 +106,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func screensSlept() { screensAsleep = true; updateTimer() }
     @objc func screensWoke() {
         screensAsleep = false
-        nextUsage = max(nextUsage, Date() + 5) // 네트워크가 다시 연결될 틈을 준다
+        holdUntil = Date() + 5 // 네트워크가 다시 연결될 틈을 준다
+        nextUsage = max(nextUsage, holdUntil)
         updateTimer()
     }
 
@@ -175,6 +177,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func queue(_ a: Account) -> DispatchQueue { a.kind == .codex ? codexQueue : a.kind == .agy ? agyQueue : claudeQueue }
 
+    /// 한도가 초기화되면 다음 조회를 기다리지 않고 그 계정만 다시 조회한다. 서버에 반영될 시간을 5초 준다.
+    /// 초기화 시각마다 한 번만 하므로, 서버가 옛 값을 주더라도 조회가 반복되지 않는다.
+    func refreshAfterReset(_ now: Date) {
+        guard now >= holdUntil else { return }
+        let passed = resetsChecked.addingTimeInterval(-5)..<max(resetsChecked, now).addingTimeInterval(-5)
+        resetsChecked = now
+        for a in state.accounts.shown where state.usage.values[a.id]?.limits.contains(where: { $0.resetsAt.map(passed.contains) ?? false }) == true {
+            refresh(a)
+        }
+    }
+
     func refresh(_ a: Account) {
         guard pending.insert(a).inserted else { return } // 계정이 많아 느리면 조회가 쌓이지 않게 한다
         let last = state.usage.values[a.id], known = last?.week != nil || last?.fiveHour != nil ? last?.org : nil
@@ -189,6 +202,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.watch("\(a.id).5h", u.fiveHour)
                 self.watch("\(a.id).week", u.week)
                 self.watch("\(a.id).fable", u.fable)
+                UserDefaults.standard.set(self.watcher.saved, forKey: "lastLimits")
                 if let org = u.org { self.state.usage.orgs[a.id] = org.isEmpty ? nil : org; self.saveNames() }
             }
         }
@@ -221,7 +235,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if due(&nextStats, every: 2) { refreshStats() }
         if due(&nextUsage, every: 180) { refreshUsage() }
         guard window.isVisible else { return }
-        if due(&nextStatus, every: 1) { refreshStatus() }
+        if due(&nextStatus, every: 1) { refreshStatus(); refreshAfterReset(now) }
         state.now = now
         if state.calling {
             state.stride += 0.3

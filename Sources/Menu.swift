@@ -93,6 +93,8 @@ extension App: NSMenuDelegate {
         state.accounts.remove(a); state.accounts.save()
         state.usage.values[a.id] = nil; state.usage.failures[a.id] = nil; state.usage.orgs[a.id] = nil
         saveNames()
+        watcher.forget(a.id)
+        UserDefaults.standard.set(watcher.saved, forKey: "lastLimits")
         guard !a.shared else { return }
         queue(a).async {
             a.logout()
