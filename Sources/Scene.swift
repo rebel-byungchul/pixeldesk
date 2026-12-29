@@ -80,8 +80,8 @@ enum Scene {
         if s.celebrating { confetti(&c, s.now) }
         c.sprite(s.calling ? s.walker.calling(s.step) : s.walker.frame(s.step, asleep: s.asleep), x, y, ["#": s.walker.color])
         if s.calling {
-            let waiting = s.status.waiting > 0, n = waiting ? s.status.waiting : s.status.done
-            bubble(&c, x, (waiting ? "OK?" : "DONE!") + (n > 1 ? " \(n)" : ""), waiting ? Palette.yellow : Palette.green)
+            let waiting = s.status.waiting > 0
+            bubble(&c, x, bubbleText(s.status, s.now), waiting ? Palette.yellow : Palette.green)
             return
         }
         if s.asleep {
@@ -98,6 +98,16 @@ enum Scene {
             // Claude Code가 작업 중이면 생각하는 점 세 개
             for i in 0...(Int(s.now.timeIntervalSinceReferenceDate * 2) % 3) { c.rect(x + 19 + i * 4, 57, 2, 2, Palette.text) }
         }
+    }
+
+    /// 여러 세션이 기다리면 3초마다 프로젝트를 바꿔 보여준다. 캐릭터가 어디 있어도 들어가도록 16자까지만 쓴다.
+    static func bubbleText(_ s: SessionStatus, _ now: Date) -> String {
+        let waiting = s.waiting > 0, n = waiting ? s.waiting : s.done, names = waiting ? s.waitingNames : s.doneNames
+        let head = waiting ? "OK?" : "DONE!"
+        guard names.count == n, n > 0, names.contains(where: { !$0.isEmpty }) else { return head + (n > 1 ? " \(n)" : "") }
+        let i = Int(now.timeIntervalSinceReferenceDate / 3) % n, tail = n > 1 ? " \(i + 1)/\(n)" : ""
+        let name = Label.short(names[i], 16 - head.count - 1 - tail.count)
+        return head + (name.isEmpty ? "" : " " + name) + tail
     }
 
     private static func bubble(_ c: inout Canvas, _ x: Int, _ text: String, _ color: UInt32) {
@@ -191,7 +201,7 @@ enum Scene {
         for r in rows {
             for (i, a) in r.accounts.enumerated() {
                 let paired = r.accounts.count > 1
-                let name = Label.name(a, among: shown, labels, max: a.kind == .claude ? 7 : paired ? 6 : 16)
+                let name = Label.name(a, among: shown, labels, aliases: s.accounts.aliases, max: a.kind == .claude ? 7 : paired ? 6 : 16)
                 if a.kind == .claude {
                     let n = s.accounts.of(.claude).firstIndex(of: a) ?? 0
                     claudeRow(&c, Int(top), a, name, Palette.accounts[n % Palette.accounts.count], s)

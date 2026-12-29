@@ -20,12 +20,17 @@ check "$(jq -c '[.hooks.Stop[].hooks[].command | contains("PixelDesk")]' "$S")" 
 check "$(hooks remove)$(jq -cS . "$S")" "0$(jq -cS . "$T/before")" "remove restores the settings"
 echo '{broken' > "$S"; check "$(hooks install)$(cat "$S")" "2{broken" "broken settings are left alone"
 
-hook() { printf '%s' "$1" | HOME="$T/home" ./hook.sh; cat "$D/s1" 2>/dev/null || echo none; }
+unset CLAUDE_PROJECT_DIR
+hook() { printf '%s' "$1" | HOME="$T/home" ./hook.sh; head -1 "$D/s1" 2>/dev/null || echo none; }
 check "$(hook '{"hook_event_name":"UserPromptSubmit","session_id":"s1"}')" working "prompt"
 check "$(hook '{"hook_event_name":"PermissionRequest","session_id":"s1"}')" waiting "permission"
 check "$(hook '{"hook_event_name":"PostToolUse","session_id":"s1"}')" working "tool finished"
 check "$(hook '{"hook_event_name":"Stop","session_id":"s1"}')" "done" "stop"
 check "$(hook 'garbage')" "done" "garbage is ignored"
+hook '{"hook_event_name":"Stop","session_id":"s1","cwd":"/secret/place/my app"}' >/dev/null
+check "$(cat "$D/s1")" "$(printf 'done\nmy app')" "only the folder name is stored"
+export CLAUDE_PROJECT_DIR=/secret/place/project; hook '{"hook_event_name":"Stop","session_id":"s1","cwd":"/tmp"}' >/dev/null; unset CLAUDE_PROJECT_DIR
+check "$(cat "$D/s1")" "$(printf 'done\nproject')" "project folder wins over the current one"
 hook '{"hook_event_name":"Stop","session_id":"../evil"}' >/dev/null; check "$(ls "$D/.." | grep -c evil || true)" 0 "unsafe session id"
 check "$(hook '{"hook_event_name":"SessionEnd","session_id":"s1"}')" none "session end"
 

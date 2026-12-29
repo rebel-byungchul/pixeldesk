@@ -26,11 +26,11 @@ struct Usage: Equatable {
 enum ClaudeReader {
     struct Login { var signedIn: Bool, org = "", identity = "" }
 
-    /// 확인하지 못하면 nil. 개인 요금제에도 조직 이름이 오므로 팀 요금제일 때만 org를 채운다.
-    static func status(_ a: Account, _ tool: URL) -> Login? {
+    /// 개인 요금제에도 조직 이름이 오므로 팀 요금제일 때만 org를 채운다.
+    static func status(_ a: Account, _ tool: URL) throws -> Login {
         a.prepare()
-        guard let d = runTool(tool, ["auth", "status"], env: a.env(tool), cwd: a.dir, timeout: 20, anyStatus: true),
-              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let on = j["loggedIn"] as? Bool else { return nil }
+        let d = try runTool(tool, ["auth", "status"], env: a.env(tool), cwd: a.dir, timeout: 20, anyStatus: true)
+        guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let on = j["loggedIn"] as? Bool else { throw Failure.format }
         guard on else { return Login(signedIn: false) }
         let team = ["team", "enterprise"].contains(j["subscriptionType"] as? String ?? "")
         return Login(signedIn: true, org: team ? j["orgName"] as? String ?? "" : "",
@@ -38,23 +38,27 @@ enum ClaudeReader {
     }
 
     /// 조직 이름을 이미 알면(knownOrg) 로그인 확인을 건너뛰고, 조회가 안 될 때만 확인한다.
-    static func usage(_ a: Account, _ tool: URL, knownOrg: String?) -> AccountUsage? {
-        if let knownOrg, var u = limits(a, tool) { u.org = knownOrg; return u }
-        guard let login = status(a, tool) else { return nil }
+    static func usage(_ a: Account, _ tool: URL, knownOrg: String?) throws -> AccountUsage {
+        var failure: Error?
+        if let knownOrg {
+            do { var u = try limits(a, tool); u.org = knownOrg; return u } catch { failure = error }
+        }
+        let login = try status(a, tool)
         guard login.signedIn else { return AccountUsage(needsLogin: true, org: "") }
-        guard knownOrg == nil, var u = limits(a, tool) else { return nil }
+        if let failure { throw failure }
+        var u = try limits(a, tool)
         u.org = login.org
         return u
     }
 
     /// `/usage`는 CLI 내부 명령이라 토큰을 소비하지 않는다.
-    private static func limits(_ a: Account, _ tool: URL) -> AccountUsage? {
-        guard let d = runTool(tool, ["-p", "/usage", "--output-format", "json", "--no-session-persistence",
-                                     "--setting-sources", "", "--strict-mcp-config"], env: a.env(tool), cwd: a.dir, timeout: 40),
-              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let text = j["result"] as? String else { return nil }
+    private static func limits(_ a: Account, _ tool: URL) throws -> AccountUsage {
+        let d = try runTool(tool, ["-p", "/usage", "--output-format", "json", "--no-session-persistence",
+                                   "--setting-sources", "", "--strict-mcp-config"], env: a.env(tool), cwd: a.dir, timeout: 40)
+        guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let text = j["result"] as? String else { throw Failure.format }
         let u = ClaudeUsageText.parse(text, now: Date())
-        return u.fiveHour == nil && u.week == nil ? nil : u
+        if u.fiveHour == nil && u.week == nil { throw Failure.format }
+        return u
     }
 }
 
@@ -96,21 +100,21 @@ enum ClaudeUsageText {
 
 enum CodexReader {
     /// 공식 `codex app-server`에 한도와 워크스페이스 이름을 물어본다. 토큰을 소비하지 않는다.
-    static func read(_ a: Account, _ tool: URL) -> AccountUsage? {
+    static func read(_ a: Account, _ tool: URL) throws -> AccountUsage {
+        let start = Date(), timeout = 20.0
         let p = Process(), input = Pipe(), out = Pipe()
         p.executableURL = tool; p.arguments = ["app-server"]
         p.environment = a.env(tool); p.currentDirectoryURL = a.workDir
         p.standardInput = input; p.standardOutput = out; p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: kill)
-        defer { kill.cancel(); if p.isRunning { p.terminate() }; p.waitUntilExit() }
+        guard (try? p.run()) != nil else { throw Failure.notRunnable }
+        let limit = stop(p, after: timeout)
+        defer { limit.cancel(); if p.isRunning { _ = stop(p, after: 0) }; p.waitUntilExit() }
         func send(_ s: String) { try? input.fileHandleForWriting.write(contentsOf: Data((s + "\n").utf8)) }
         send(#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"pixeldesk","version":"1.0"}}}"#)
-        var buf = Data(), limit: Limit?, account: [String: Any]?
+        var buf = Data(), weekly: Limit?, account: [String: Any]?
         while true {
             let chunk = out.fileHandleForReading.availableData
-            if chunk.isEmpty { return nil }
+            if chunk.isEmpty { throw Date().timeIntervalSince(start) >= timeout ? Failure.timeout : .format }
             buf.append(chunk)
             while let nl = buf.firstIndex(of: 10) {
                 let line = buf[buf.startIndex..<nl]
@@ -121,12 +125,12 @@ enum CodexReader {
                     send(#"{"id":2,"method":"account/rateLimits/read"}"#)
                     send(#"{"id":3,"method":"account/read","params":{}}"#)
                 } else if id == 2 {
-                    limit = parse(j)
-                    if limit == nil { return nil }
+                    weekly = parse(j)
+                    if weekly == nil { throw Failure.format }
                 } else if id == 3 {
                     account = j
                 }
-                if let limit, let account { return AccountUsage(week: limit, org: org(account)) }
+                if let weekly, let account { return AccountUsage(week: weekly, org: org(account)) }
             }
         }
     }
@@ -151,11 +155,11 @@ enum CodexReader {
 }
 
 enum AgyReader {
-    static func read(_ a: Account, _ tool: URL) -> AccountUsage? {
-        guard let data = runTool(tool, ["--no-server", "--log-file", "/dev/null", "usage", "--json"], env: a.env(tool), timeout: 30),
-              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+    static func read(_ a: Account, _ tool: URL) throws -> AccountUsage {
+        let data = try runTool(tool, ["--no-server", "--log-file", "/dev/null", "usage", "--json"], env: a.env(tool), timeout: 30)
+        guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let d = (j["command"] as? [String: Any])?["data"] as? [String: Any],
-              let groups = d["groups"] as? [[String: Any]] else { return nil }
+              let groups = d["groups"] as? [[String: Any]] else { throw Failure.format }
         let iso = ISO8601DateFormatter()
         let all = groups.flatMap { $0["buckets"] as? [[String: Any]] ?? [] }.compactMap { b -> Limit? in
             guard let f = b["remaining_fraction"] as? Double else { return nil }
@@ -164,6 +168,7 @@ enum AgyReader {
                          updatedAt: Date(), window: w == "weekly" ? "WEEK" : String(w.uppercased().prefix(3)))
         }
         // 한도가 여러 개면 가장 많이 쓴 것. agy는 조직 이름을 주지 않는다.
-        return all.max { $0.percent < $1.percent }.map { AccountUsage(week: $0, org: "") }
+        guard let most = all.max(by: { $0.percent < $1.percent }) else { throw Failure.format }
+        return AccountUsage(week: most, org: "")
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import Network
 
 /// 위젯을 띄울 곳. 모니터 이름이거나, nil이면 작은 창.
 enum Placement {
@@ -38,11 +39,20 @@ final class PixelView: NSView {
     private let base = CALayer(), stage = CALayer()
     private var baseKey: Scene.BaseKey?, stageCanvas: Canvas?
 
+    /// 도트 크기가 모두 같도록 화면 픽셀의 정수 배로만 키우고 가운데에 둔다.
+    static func fit(_ size: CGSize, backing: CGFloat) -> CGRect {
+        let w = size.width * backing, h = size.height * backing
+        let exact = min(w / CGFloat(Canvas.width), h / CGFloat(Canvas.height)), k = exact >= 1 ? floor(exact) : exact
+        let fw = CGFloat(Canvas.width) * k, fh = CGFloat(Canvas.height) * k
+        return CGRect(x: floor((w - fw) / 2) / backing, y: floor((h - fh) / 2) / backing, width: fw / backing, height: fh / backing)
+    }
+
+    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); needsLayout = true }
+
     override func layout() {
         super.layout()
-        let k = min(bounds.width / CGFloat(Canvas.width), bounds.height / CGFloat(Canvas.height))
-        let size = CGSize(width: CGFloat(Canvas.width) * k, height: CGFloat(Canvas.height) * k)
-        let o = CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2)
+        let f = PixelView.fit(bounds.size, backing: window?.backingScaleFactor ?? 1)
+        let k = f.width / CGFloat(Canvas.width), size = f.size, o = f.origin
         CATransaction.begin(); CATransaction.setDisableActions(true)
         base.frame = CGRect(origin: o, size: size)
         stage.frame = CGRect(x: o.x, y: o.y + CGFloat(Canvas.height - Scene.stage.upperBound) * k,
@@ -85,10 +95,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var resetsChecked = Date(), holdUntil = Date.distantPast
     var dismissed = Date.distantPast
     var pending: Set<Account> = []
-    var logins: [Account: Process] = [:]
+    var logins: [Account: Process] = [:], expired: Set<Account> = []
+    /// 마지막 조회가 실패한 이유. 메뉴에서 보여준다.
+    var problems: [String: String] = [:]
+    let network = NWPathMonitor()
 
     func applicationDidFinishLaunching(_ n: Notification) {
         window.contentView = view
+        network.start(queue: statsQueue)
         state.accounts = .load()
         view.menu = NSMenu(); view.menu?.delegate = self
         view.onClick = { [weak self] in self?.dismissed = Date(); self?.refreshStatus() } // 누르면 DONE 말풍선을 치운다
@@ -188,15 +202,25 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    func reason(_ e: Error) -> String {
+        if network.currentPath.status == .unsatisfied { return tr("No internet connection", "인터넷에 연결되어 있지 않음") }
+        return (e as? Failure)?.text ?? e.localizedDescription
+    }
+
     func refresh(_ a: Account) {
         guard pending.insert(a).inserted else { return } // 계정이 많아 느리면 조회가 쌓이지 않게 한다
         let last = state.usage.values[a.id], known = last?.week != nil || last?.fiveHour != nil ? last?.org : nil
         queue(a).async {
-            let u = a.usage(knownOrg: known)
+            let result = Result { try a.usage(knownOrg: known) }
             DispatchQueue.main.async {
                 self.pending.remove(a)
                 guard self.state.accounts.shown.contains(a) else { return } // 조회 중에 숨기거나 제거한 계정
-                guard let u else { self.state.usage.failures[a.id, default: 0] += 1; return }
+                guard case .success(let u) = result else {
+                    self.state.usage.failures[a.id, default: 0] += 1
+                    if case .failure(let e) = result { self.problems[a.id] = self.reason(e) }
+                    return
+                }
+                self.problems[a.id] = nil
                 self.state.usage.failures[a.id] = 0
                 self.state.usage.values[a.id] = u
                 self.watch("\(a.id).5h", u.fiveHour)

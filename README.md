@@ -28,8 +28,8 @@ Accounts you added keep their logins until you choose Remove in the menu.
 
 ## Use
 Right-click the widget for everything:
-- **Accounts**: show or hide, log in, remove, or add more. If they do not fit on one screen, the panel turns pages every 8 seconds.
-- **Display**: any connected monitor, or a small window you can drag. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in. To get a small window instead, open the app again.
+- **Accounts**: show or hide, log in, rename, remove, or add more. Each one also shows when it was last updated and, if a check failed, why. If they do not fit on one screen, the panel turns pages every 8 seconds.
+- **Display**: any connected monitor, or a small window you can drag. The picture is scaled in whole steps so all pixels stay the same size, which can leave a border. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in. To get a small window instead, open the app again.
 - **Character**: Claude mascot or cat.
 - **Claude Code Speech Bubbles**: adds or removes the hooks in `~/.claude/settings.json`. Other settings are kept and a backup is saved next to the file.
 
@@ -38,12 +38,12 @@ The menu is in Korean on Korean systems and in English otherwise.
 ### Accounts
 - Each Claude account has its own login, separate from the one in your terminal. You can add as many as you like.
 - The first Codex account and agy share your terminal login. More Codex accounts get their own login. agy has no official way to keep two logins, so there is only one.
-- Team accounts show the organization name and personal accounts show `CLAUDE`, `CODEX` or `AGY`. If all organization names start with the same word, it is dropped (`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`).
+- Team accounts show the organization name and personal accounts show `CLAUDE`, `CODEX` or `AGY`. If all organization names start with the same word, it is dropped (`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). Choose **Rename** to use a short name of your own (English letters and numbers).
 
 ### What the screen means
 | Sign | Meaning |
 |---|---|
-| `OK?` / `DONE!` / three dots | Claude Code is waiting for you / finished (until clicked, or 10 minutes) / working |
+| `OK?` / `DONE!` / three dots | Claude Code is waiting for you / finished (until clicked, or 10 minutes) / working. The project folder name follows, and several sessions take turns (`1/2`). |
 | Blinking limit | It just passed 80% or 95% |
 | Confetti | A limit you had used at least half of was reset |
 | `LOGIN` / `NO CLI` / `ERR` | Log in from the menu / CLI not found / the check failed |
@@ -60,7 +60,7 @@ Every 3 minutes, without using any tokens. Everything pauses while the widget is
 | Codex | `account/rateLimits/read` from `codex app-server` (weekly limit, or the longest one) |
 | agy | `agy usage --json` |
 
-The hooks store only a session ID and its state, never your conversation.
+The hooks store only a session ID, its state and the project folder name (not the full path), on this Mac. They never store your conversation.
 
 ## Development
 `./build.sh`, then `build/PixelDesk.app/Contents/MacOS/PixelDesk --snapshot out.png demo -demo claude:3,codex:1` draws one frame with sample data.

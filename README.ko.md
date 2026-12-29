@@ -28,8 +28,8 @@ rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
 
 ## 사용
 모든 설정은 위젯을 오른쪽 클릭하면 나온다.
-- **계정**: 표시, 로그인, 제거, 추가. 한 화면에 다 들어가지 않으면 8초마다 쪽을 넘긴다.
-- **표시할 곳**: 연결된 모니터나 끌어서 옮길 수 있는 작은 창. 고른 모니터를 빼면 숨고 다시 꽂으면 돌아온다. 모니터 없이 보려면 앱을 다시 연다.
+- **계정**: 표시, 로그인, 이름 바꾸기, 제거, 추가. 마지막 갱신 시각과 조회에 실패한 이유도 여기서 본다. 한 화면에 다 들어가지 않으면 8초마다 쪽을 넘긴다.
+- **표시할 곳**: 연결된 모니터나 끌어서 옮길 수 있는 작은 창. 도트 크기가 고르도록 정수 배로만 키우므로 테두리가 남을 수 있다. 고른 모니터를 빼면 숨고 다시 꽂으면 돌아온다. 모니터 없이 보려면 앱을 다시 연다.
 - **캐릭터**: Claude 마스코트 또는 고양이
 - **Claude Code 말풍선**: `~/.claude/settings.json`에 훅을 넣거나 뺀다. 다른 설정은 그대로 두고 옆에 백업을 만든다.
 
@@ -38,12 +38,12 @@ rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
 ### 계정
 - Claude 계정은 각각 터미널과 분리된 로그인을 쓰며, 원하는 만큼 추가할 수 있다.
 - 첫 Codex 계정과 agy는 터미널 로그인을 공유한다. Codex를 더 추가하면 따로 로그인한다. agy는 로그인을 나눠 둘 공식 방법이 없어 하나만 된다.
-- 팀 계정은 조직 이름, 개인 계정은 `CLAUDE`, `CODEX`, `AGY`로 표시한다. 조직 이름이 모두 같은 말로 시작하면 그 부분은 뺀다(`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`).
+- 팀 계정은 조직 이름, 개인 계정은 `CLAUDE`, `CODEX`, `AGY`로 표시한다. 조직 이름이 모두 같은 말로 시작하면 그 부분은 뺀다(`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). **이름 바꾸기**로 짧은 이름을 직접 정할 수도 있다(영문, 숫자).
 
 ### 화면 읽기
 | 표시 | 뜻 |
 |---|---|
-| `OK?` / `DONE!` / 점 세 개 | Claude Code가 승인·답변 대기 / 완료(클릭하거나 10분 지나면 사라짐) / 작업 중 |
+| `OK?` / `DONE!` / 점 세 개 | Claude Code가 승인·답변 대기 / 완료(클릭하거나 10분 지나면 사라짐) / 작업 중. 프로젝트 폴더 이름이 함께 나오고, 여러 세션이면 번갈아 보여준다(`1/2`). |
 | 깜빡이는 한도 | 방금 80% 또는 95%를 넘음 |
 | 색종이 | 절반 넘게 쓴 한도가 초기화됨 |
 | `LOGIN` / `NO CLI` / `ERR` | 메뉴에서 로그인 필요 / CLI를 찾지 못함 / 조회 실패 |
@@ -60,7 +60,7 @@ rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
 | Codex | `codex app-server`의 `account/rateLimits/read` (주간 한도, 없으면 가장 긴 한도) |
 | agy | `agy usage --json` |
 
-훅은 세션 ID와 상태만 저장하고 대화 내용은 저장하지 않는다.
+훅은 세션 ID, 상태, 프로젝트 폴더 이름(전체 경로 제외)만 이 Mac에 저장하고 대화 내용은 저장하지 않는다.
 
 ## 개발
 `./build.sh` 후 `build/PixelDesk.app/Contents/MacOS/PixelDesk --snapshot out.png demo -demo claude:3,codex:1`로 예시 데이터를 한 장 그려 볼 수 있다.

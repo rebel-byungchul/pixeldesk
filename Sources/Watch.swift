@@ -25,6 +25,8 @@ struct LimitWatcher {
 /// hook.sh가 남긴 Claude Code 세션 상태를 센다.
 struct SessionStatus: Equatable {
     var waiting = 0, done = 0, working = 0
+    /// 기다리는 순서대로 프로젝트 폴더 이름. 모르거나 그릴 수 없는 이름은 "".
+    var waitingNames: [String] = [], doneNames: [String] = []
 
     /// 폴더가 그대로면 파일을 다시 읽지 않는다. 시간이 지나 사라지는 표시가 있어 10초마다는 읽는다.
     struct Cache {
@@ -47,14 +49,20 @@ struct SessionStatus: Equatable {
         var s = SessionStatus()
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey],
                                                                   options: .skipsHiddenFiles)) ?? []
+        var found: [(at: Date, state: String, name: String)] = []
         for f in files {
             guard let at = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                  let state = try? String(contentsOf: f, encoding: .utf8) else { continue }
+                  let text = try? String(contentsOf: f, encoding: .utf8) else { continue }
+            if now.timeIntervalSince(at) > 86400 { try? FileManager.default.removeItem(at: f); continue }
+            // 첫 줄은 상태, 둘째 줄은 폴더 이름
+            let lines = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            found.append((at, lines[0], lines.count > 1 ? Label.drawable(lines[1]) ?? "" : ""))
+        }
+        for (at, state, name) in found.sorted(by: { $0.at < $1.at }) {
             let age = now.timeIntervalSince(at)
-            if age > 86400 { try? FileManager.default.removeItem(at: f); continue }
             switch state {
-            case "waiting" where age < 7200: s.waiting += 1
-            case "done" where age < 600 && at > dismissed: s.done += 1
+            case "waiting" where age < 7200: s.waiting += 1; s.waitingNames.append(name)
+            case "done" where age < 600 && at > dismissed: s.done += 1; s.doneNames.append(name)
             case "working" where age < 1800: s.working += 1
             default: break
             }

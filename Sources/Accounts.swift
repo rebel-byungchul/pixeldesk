@@ -45,36 +45,39 @@ struct Account: Hashable {
 
     func logout() {
         guard !shared, let tool = cli else { return }
-        _ = runTool(tool, kind == .claude ? ["auth", "logout"] : ["logout"], env: env(tool), cwd: workDir, timeout: 20)
+        _ = try? runTool(tool, kind == .claude ? ["auth", "logout"] : ["logout"], env: env(tool), cwd: workDir, timeout: 20)
     }
 
     /// 확인하지 못하면 nil
     func signedIn() -> Bool? {
         guard let tool = cli else { return nil }
         switch kind {
-        case .claude: return ClaudeReader.status(self, tool)?.signedIn
+        case .claude: return (try? ClaudeReader.status(self, tool))?.signedIn
         case .codex: return exitCode(tool, ["login", "status"], env: env(tool), timeout: 20).map { $0 == 0 }
         case .agy: return exitCode(tool, ["login", "--status"], env: env(tool), timeout: 20).map { $0 == 0 }
         }
     }
 
-    /// 조회에 실패하면 nil. knownOrg: 지난 조회에서 확인한 조직 이름
-    func usage(knownOrg: String? = nil) -> AccountUsage? {
+    /// knownOrg: 지난 조회에서 확인한 조직 이름
+    func usage(knownOrg: String? = nil) throws -> AccountUsage {
         guard let tool = cli else { return AccountUsage(missingCLI: true) }
         prepare()
-        let u: AccountUsage?
-        switch kind {
-        case .claude: return ClaudeReader.usage(self, tool, knownOrg: knownOrg)
-        case .codex: u = CodexReader.read(self, tool)
-        case .agy: u = AgyReader.read(self, tool)
+        do {
+            switch kind {
+            case .claude: return try ClaudeReader.usage(self, tool, knownOrg: knownOrg)
+            case .codex: return try CodexReader.read(self, tool)
+            case .agy: return try AgyReader.read(self, tool)
+            }
+        } catch {
+            if kind != .claude, signedIn() == false { return AccountUsage(needsLogin: true, org: "") }
+            throw error
         }
-        return u ?? (signedIn() == false ? AccountUsage(needsLogin: true, org: "") : nil)
     }
 }
 
-/// 계정 목록과 숨긴 계정. UserDefaults에 저장한다.
+/// 계정 목록, 숨긴 계정, 별명. UserDefaults에 저장한다.
 struct AccountList: Equatable {
-    var all: [Account] = [], hidden: Set<String> = []
+    var all: [Account] = [], hidden: Set<String> = [], aliases: [String: String] = [:]
 
     var shown: [Account] { all.filter { !hidden.contains($0.id) } }
     func of(_ k: Account.Kind) -> [Account] { all.filter { $0.kind == k } }
@@ -82,7 +85,7 @@ struct AccountList: Equatable {
     /// 메뉴에 쓰는 이름. 같은 서비스가 여럿이면 번호를 붙인다.
     func title(_ a: Account) -> String {
         let peers = of(a.kind)
-        return a.kind.title + (peers.count > 1 ? " \(peers.firstIndex(of: a)! + 1)" : "")
+        return a.kind.title + (peers.count > 1 ? " \(peers.firstIndex(of: a)! + 1)" : "") + (aliases[a.id].map { " · \($0)" } ?? "")
     }
 
     /// agy는 로그인을 나눠 둘 공식 방법이 없어 하나만 둔다.
@@ -100,7 +103,7 @@ struct AccountList: Equatable {
         return a
     }
 
-    mutating func remove(_ a: Account) { all.removeAll { $0 == a }; hidden.remove(a.id) }
+    mutating func remove(_ a: Account) { all.removeAll { $0 == a }; hidden.remove(a.id); aliases[a.id] = nil }
 
     static var folders: [URL] {
         let fm = FileManager.default
@@ -122,7 +125,9 @@ struct AccountList: Equatable {
     static func load() -> AccountList {
         let d = UserDefaults.standard
         if let saved = d.stringArray(forKey: "accountList") {
-            return parse(saved, hidden: d.stringArray(forKey: "hiddenAccounts") ?? [])
+            var l = parse(saved, hidden: d.stringArray(forKey: "hiddenAccounts") ?? [])
+            l.aliases = d.dictionary(forKey: "aliases") as? [String: String] ?? [:]
+            return l
         }
         // 처음 실행: 이미 로그인해 둔 Claude 폴더와 설치된 CLI로 목록을 만든다.
         var l = AccountList(all: folders.map { Account(kind: .claude, id: $0.lastPathComponent) })
@@ -139,5 +144,6 @@ struct AccountList: Equatable {
     func save() {
         UserDefaults.standard.set(all.map { "\($0.kind.rawValue)/\($0.id)" }, forKey: "accountList")
         UserDefaults.standard.set(hidden.sorted(), forKey: "hiddenAccounts")
+        UserDefaults.standard.set(aliases, forKey: "aliases")
     }
 }

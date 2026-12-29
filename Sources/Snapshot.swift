@@ -6,8 +6,8 @@ func snapshot(_ path: String, _ mode: String?) {
     // 디자인 확인용: -walker cat -mood sleep|walk|run -status waiting|done|working -celebrate YES
     s.mood = Mood(UserDefaults.standard.string(forKey: "mood").flatMap(Mood.Kind.init) ?? .walk)
     switch UserDefaults.standard.string(forKey: "status") {
-    case "waiting": s.status.waiting = 2
-    case "done": s.status.done = 1
+    case "waiting": s.status.waiting = 2; s.status.waitingNames = ["WEB-APP", "SERVER"]
+    case "done": s.status.done = 1; s.status.doneNames = ["WEB-APP"]
     case "working": s.status.working = 1
     default: break
     }
@@ -39,7 +39,7 @@ func snapshot(_ path: String, _ mode: String?) {
         s.stats = sm.sample()
         s.accounts = .load()
         for a in s.accounts.shown {
-            s.usage.values[a.id] = a.usage()
+            s.usage.values[a.id] = try? a.usage()
             s.usage.orgs[a.id] = s.usage.values[a.id]?.org.flatMap { $0.isEmpty ? nil : $0 }
         }
         s.now = Date()

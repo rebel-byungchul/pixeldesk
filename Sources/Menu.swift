@@ -34,9 +34,11 @@ extension App: NSMenuDelegate {
         for a in state.accounts.all {
             let shown = !state.accounts.hidden.contains(a.id)
             let name = state.accounts.title(a) + (state.usage.orgs[a.id].map { " (\($0))" } ?? "")
-            submenu(name, [
+            submenu(name, statusLines(a).map { NSMenuItem(title: $0, action: nil, keyEquivalent: "") } + [
+                .separator(),
                 Item(tr("Show on Widget", "위젯에 표시"), on: shown) { [weak self] in self?.show(a, !shown) },
                 Item(tr("Log In…", "로그인…")) { [weak self] in self?.login(a) },
+                Item(tr("Rename…", "이름 바꾸기…")) { [weak self] in self?.rename(a) },
                 .separator(),
                 Item(tr("Remove…", "목록에서 제거…")) { [weak self] in self?.remove(a) },
             ])
@@ -68,6 +70,48 @@ extension App: NSMenuDelegate {
 
     // MARK: 계정
 
+    /// 마지막 성공 시각과, 문제가 있으면 그 이유
+    func statusLines(_ a: Account) -> [String] {
+        let v = state.usage.values[a.id]
+        var lines: [String] = []
+        if state.accounts.hidden.contains(a.id) { lines.append(tr("Hidden, not checked", "숨김, 조회하지 않음")) }
+        else if v?.missingCLI == true { lines.append(tr("The \(a.kind.rawValue) command was not found", "\(a.kind.rawValue) 명령을 찾지 못함")) }
+        else if v?.needsLogin == true { lines.append(tr("Login needed", "로그인 필요")) }
+        if let p = problems[a.id] { lines.append("⚠︎ " + p) }
+        if let t = v?.limits.first?.updatedAt {
+            let f = DateFormatter(); f.dateStyle = Calendar.current.isDateInToday(t) ? .none : .short; f.timeStyle = .short
+            f.locale = Locale(identifier: tr("en_US", "ko_KR"))
+            lines.append(tr("Last updated \(f.string(from: t))", "마지막 갱신 \(f.string(from: t))"))
+        }
+        return lines.isEmpty ? [tr("Not checked yet", "아직 조회하지 않음")] : lines
+    }
+
+    func rename(_ a: Account) {
+        let al = NSAlert(), field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        al.messageText = tr("Name for \(state.accounts.title(a))", "\(state.accounts.title(a))의 이름")
+        al.informativeText = tr("English letters and numbers, about 6 or 7 characters fit. Leave it empty to use the automatic name.",
+                                "영문과 숫자로 6~7자 정도가 들어갑니다. 비워 두면 자동 이름을 씁니다.")
+        field.stringValue = state.accounts.aliases[a.id] ?? ""
+        al.accessoryView = field
+        al.addButton(withTitle: tr("Save", "저장")); al.addButton(withTitle: tr("Cancel", "취소"))
+        al.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard al.runModal() == .alertFirstButtonReturn else { return }
+        if !setAlias(a, field.stringValue) {
+            alert(tr("That name cannot be shown", "표시할 수 없는 이름입니다"),
+                  tr("The pixel font only has English letters and numbers.", "픽셀 글꼴에는 영문과 숫자만 있습니다."))
+        }
+    }
+
+    /// 그릴 수 있는 글자가 없으면 바꾸지 않고 false
+    func setAlias(_ a: Account, _ text: String) -> Bool {
+        let blank = text.trimmingCharacters(in: .whitespaces).isEmpty, name = Label.drawable(text)
+        guard blank || name != nil else { return false }
+        state.accounts.aliases[a.id] = name.map { Label.short($0, 16) }
+        state.accounts.save()
+        return true
+    }
+
     /// 숨긴 계정은 조회하지 않고, 켜면 바로 조회한다.
     func show(_ a: Account, _ on: Bool) {
         if on { state.accounts.hidden.remove(a.id) } else { state.accounts.hidden.insert(a.id) }
@@ -91,6 +135,7 @@ extension App: NSMenuDelegate {
         guard confirm(tr("Remove \(title)?", "\(title)을(를) 제거할까요?"), text, tr("Remove", "제거")) else { return }
         logins.removeValue(forKey: a)?.terminate()
         state.accounts.remove(a); state.accounts.save()
+        problems[a.id] = nil
         state.usage.values[a.id] = nil; state.usage.failures[a.id] = nil; state.usage.orgs[a.id] = nil
         saveNames()
         watcher.forget(a.id)
@@ -112,19 +157,29 @@ extension App: NSMenuDelegate {
         startLogin(a)
     }
 
+    static var loginLimit: TimeInterval = 600
+
     func startLogin(_ a: Account) {
         guard let tool = a.cli else { return missing(a.kind) }
-        logins[a]?.terminate()
+        logins[a]?.terminate(); expired.remove(a)
         let p = a.loginProcess(tool)
         logins[a] = p
         p.terminationHandler = { [weak self] p in
             DispatchQueue.main.async {
                 guard let self, self.logins[a] === p else { return } // 다시 누른 경우 이전 시도는 무시
                 self.logins[a] = nil
-                self.finishLogin(a)
+                if self.expired.remove(a) != nil { self.refresh(a) } else { self.finishLogin(a) }
             }
         }
-        do { try p.run() } catch {
+        do {
+            try p.run()
+            // 브라우저를 그냥 닫으면 CLI가 끝없이 기다리므로 정리한다.
+            DispatchQueue.main.asyncAfter(deadline: .now() + App.loginLimit) { [weak self, weak p] in
+                guard let self, let p, self.logins[a] === p else { return }
+                self.expired.insert(a)
+                _ = stop(p, after: 0)
+            }
+        } catch {
             logins[a] = nil
             alert(tr("Could not start the login", "로그인을 시작하지 못했습니다"), error.localizedDescription)
         }
@@ -136,9 +191,9 @@ extension App: NSMenuDelegate {
             var problem: String?, ok = true
             let failed = tr("The login did not finish. Please try again.", "로그인이 완료되지 않았습니다. 다시 시도해 주세요.")
             if a.kind == .claude, let tool = a.cli {
-                let me = ClaudeReader.status(a, tool)
+                let me = try? ClaudeReader.status(a, tool)
                 if me?.signedIn != true { problem = failed; ok = false }
-                else if others.contains(where: { ClaudeReader.status($0, tool)?.identity == me?.identity }) {
+                else if others.contains(where: { (try? ClaudeReader.status($0, tool))?.identity == me?.identity }) {
                     problem = tr("Another Claude entry already uses this account. To see a different one, switch account or organization in the browser and log in again.",
                                  "다른 Claude 칸과 같은 계정입니다. 다른 계정을 보려면 브라우저에서 계정이나 조직을 바꾼 뒤 다시 로그인해 주세요.")
                 }
@@ -164,8 +219,8 @@ extension App: NSMenuDelegate {
     func setHooks(_ on: Bool) {
         if on {
             guard confirm(tr("Turn on speech bubbles?", "말풍선을 켤까요?"),
-                          tr("This adds hooks to ~/.claude/settings.json. Your other settings are kept, and a backup is saved next to it. Only a session ID and its state are stored, never your conversation.",
-                             "~/.claude/settings.json에 훅을 추가합니다. 다른 설정은 그대로 두고, 옆에 백업을 만듭니다. 세션 ID와 상태만 저장하고 대화 내용은 저장하지 않습니다."),
+                          tr("This adds hooks to ~/.claude/settings.json. Your other settings are kept, and a backup is saved next to it. Only a session ID, its state and the project folder name are stored on this Mac, never your conversation.",
+                             "~/.claude/settings.json에 훅을 추가합니다. 다른 설정은 그대로 두고, 옆에 백업을 만듭니다. 세션 ID, 상태, 프로젝트 폴더 이름만 이 Mac에 저장하고 대화 내용은 저장하지 않습니다."),
                           tr("Turn On", "켜기")) else { return }
         }
         switch Hooks.run(on ? "install" : "remove") {

@@ -3,20 +3,52 @@ import Foundation
 
 struct SystemStats: Equatable { var cpu = 0.0, mem = 0.0, down = 0.0, up = 0.0 }
 
-/// 자식 프로세스를 실행해 stdout을 돌려준다. timeout이 지나면 종료시킨다.
+/// 조회에 실패한 이유
+enum Failure: Error, Equatable {
+    case notRunnable, timeout, exit(Int32), format
+
+    var text: String {
+        switch self {
+        case .notRunnable: return tr("The CLI could not be started", "CLI를 실행하지 못함")
+        case .timeout: return tr("The CLI did not answer in time", "CLI가 제때 응답하지 않음")
+        case .exit(let code): return tr("The CLI failed (code \(code))", "CLI 오류 (코드 \(code))")
+        case .format: return tr("No usage in the reply (server problem, or the CLI changed)", "응답에 사용량이 없음 (서버 문제이거나 CLI가 바뀜)")
+        }
+    }
+}
+
+/// 시간이 지나면 종료시키고, 종료 신호를 무시하면 2초 뒤 강제로 끝낸다.
+func stop(_ p: Process, after t: TimeInterval) -> DispatchWorkItem {
+    let work = DispatchWorkItem {
+        guard p.isRunning else { return }
+        p.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            guard p.isRunning else { return }
+            let pid = p.processIdentifier
+            // 자식이 출력을 붙잡고 있지 않도록, 따로 묶여 있으면 묶음째 끝낸다.
+            if getpgid(pid) == pid { kill(-pid, SIGKILL) }
+            kill(pid, SIGKILL)
+        }
+    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + t, execute: work)
+    return work
+}
+
+/// 자식 프로세스를 실행해 stdout을 돌려준다.
 func runTool(_ url: URL, _ args: [String], env: [String: String]? = nil, cwd: URL? = nil, timeout: TimeInterval,
-             anyStatus: Bool = false) -> Data? {
-    let p = Process(), out = Pipe()
+             anyStatus: Bool = false) throws -> Data {
+    let p = Process(), out = Pipe(), start = Date()
     p.executableURL = url; p.arguments = args
     if let env { p.environment = env }
-    p.currentDirectoryURL = cwd ?? FileManager.default.homeDirectoryForCurrentUser
+    p.currentDirectoryURL = cwd ?? home
     p.standardInput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; p.standardOutput = out
-    guard (try? p.run()) != nil else { return nil }
-    let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
+    guard (try? p.run()) != nil else { throw Failure.notRunnable }
+    let limit = stop(p, after: timeout)
     let data = out.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit(); kill.cancel()
-    return p.terminationStatus == 0 || anyStatus ? data : nil
+    p.waitUntilExit(); limit.cancel()
+    if p.terminationReason == .uncaughtSignal || p.terminationStatus != 0, Date().timeIntervalSince(start) >= timeout { throw Failure.timeout }
+    guard p.terminationStatus == 0 || anyStatus else { throw Failure.exit(p.terminationStatus) }
+    return data
 }
 
 /// 종료 코드만 필요할 때. 실행하지 못했거나 시간이 초과되면 nil.
@@ -26,9 +58,8 @@ func exitCode(_ url: URL, _ args: [String], env: [String: String]? = nil, timeou
     if let env { p.environment = env }
     p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
     guard (try? p.run()) != nil else { return nil }
-    let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
-    p.waitUntilExit(); kill.cancel()
+    let limit = stop(p, after: timeout)
+    p.waitUntilExit(); limit.cancel()
     return p.terminationReason == .exit ? p.terminationStatus : nil
 }
 
@@ -78,7 +109,7 @@ final class SystemSampler {
 
     /// macOS 27에서 en0의 수신 바이트 카운터(getifaddrs/netstat)가 늘지 않아 nettop의 프로세스별 값을 쓴다.
     private func network() -> (Double, Double) {
-        guard let d = runTool(URL(fileURLWithPath: "/usr/bin/nettop"),
+        guard let d = try? runTool(URL(fileURLWithPath: "/usr/bin/nettop"),
                               ["-P", "-L", "1", "-x", "-J", "bytes_in,bytes_out", "-t", "wifi", "-t", "wired"], timeout: 5)
         else { return (0, 0) }
         let t = ProcessInfo.processInfo.systemUptime

@@ -19,10 +19,10 @@ func accounts(_ claude: Int, _ codex: Int, _ agy: Int) -> AccountList {
     for (k, n) in [(Account.Kind.claude, claude), (.codex, codex), (.agy, agy)] { for _ in 0..<n { _ = l.add(k) } }
     return l
 }
-func tool(_ path: String) {
+func tool(_ path: String, _ script: String = "exit 1") {
     let u = home.appendingPathComponent(path)
     try! fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
-    fm.createFile(atPath: u.path, contents: Data("#!/bin/sh\nexit 1\n".utf8), attributes: [.posixPermissions: 0o755])
+    fm.createFile(atPath: u.path, contents: Data("#!/bin/sh\n\(script)\n".utf8), attributes: [.posixPermissions: 0o755])
 }
 
 section("Claude usage text")
@@ -99,6 +99,77 @@ do {
     check(AccountList.parse(["claude/../x", "claude/..", "foo/a", "codex"], hidden: []).all.isEmpty, "unsafe ids are rejected")
 }
 
+section("Running CLIs")
+do {
+    func run(_ script: String, _ t: TimeInterval = 5) -> (Result<String, Error>, TimeInterval) {
+        let a = Date()
+        let r = Result { String(decoding: try runTool(URL(fileURLWithPath: "/bin/sh"), ["-c", script], timeout: t), as: UTF8.self) }
+        return (r, Date().timeIntervalSince(a))
+    }
+    func failure(_ r: Result<String, Error>) -> Failure? { if case .failure(let e) = r { return e as? Failure }; return nil }
+    check((try? run("echo hi").0.get()) == "hi\n" && failure(run("exit 3").0) == .exit(3), "output and exit code")
+    let slow = run("exec sleep 20", 0.5); check(failure(slow.0) == .timeout && slow.1 < 2, "stops at the time limit")
+    let stubborn = run("trap '' TERM; sleep 20; sleep 20", 0.5); check(failure(stubborn.0) == .timeout && stubborn.1 < 5, "forces a tool that ignores the stop signal")
+
+    let a = Account(kind: .claude, id: "claude-1")
+    let good = "case \"$1\" in auth) echo '{\"loggedIn\":true,\"subscriptionType\":\"team\",\"orgName\":\"Acme\"}';; *) echo '{\"result\":\"Current session: 7% used\"}';; esac"
+    tool(".local/bin/claude", good)
+    let first = try? a.usage(); check(first?.fiveHour?.percent == 7 && first?.org == "Acme", "Claude usage with organization")
+    tool(".local/bin/claude", "case \"$1\" in auth) exit 9;; *) echo '{\"result\":\"Current session: 8% used\"}';; esac")
+    check((try? a.usage(knownOrg: "Acme"))?.fiveHour?.percent == 8, "login check is skipped when known")
+    tool(".local/bin/claude", "case \"$1\" in auth) echo '{\"loggedIn\":false}';; *) exit 1;; esac")
+    check((try? a.usage(knownOrg: "Acme"))?.needsLogin == true, "logged out is noticed")
+    tool(".local/bin/claude", "case \"$1\" in auth) echo '{\"loggedIn\":true}';; *) echo '{\"result\":\"oops\"}';; esac")
+    check(failure(Result { _ = try a.usage(knownOrg: ""); return "" }) == .format, "changed output has its own reason")
+
+    App.loginLimit = 0.5
+    tool(".local/bin/claude", "case \"$2\" in login) exec sleep 30;; *) exit 1;; esac")
+    let app = App(); app.state.accounts = .parse(["claude/claude-1"], hidden: [])
+    app.startLogin(a); let p = app.logins[a]!
+    RunLoop.main.run(until: Date() + 0.2); check(p.isRunning, "login waits for the browser")
+    RunLoop.main.run(until: Date() + 1.5); check(!p.isRunning && app.logins.isEmpty && app.expired.isEmpty, "abandoned login is closed quietly")
+    app.problems["claude-1"] = "why"; check(app.statusLines(a).first?.contains("why") == true, "reason is shown in the menu")
+    App.loginLimit = 600; tool(".local/bin/claude")
+}
+
+section("Aliases")
+do {
+    let app = App(), l = accounts(2, 0, 0); app.state.accounts = l
+    check(app.setAlias(l.all[0], "my_work") && l.all.count == 2, "accepted")
+    check(Label.name(l.all[0], among: l.all, [:], aliases: app.state.accounts.aliases, max: 7) == "MY-WORK", "shown instead of the automatic name")
+    check(Label.name(l.all[1], among: l.all, [:], aliases: app.state.accounts.aliases, max: 7) == "CLAUDE", "the other one needs no number now")
+    check(AccountList.load().aliases == ["claude-1": "MY-WORK"], "saved")
+    check(!app.setAlias(l.all[0], "한글") && app.state.accounts.aliases.count == 1, "letters the font lacks are refused")
+    check(app.setAlias(l.all[0], " ") && app.state.accounts.aliases.isEmpty, "empty goes back to automatic")
+}
+
+section("Speech bubble")
+do {
+    func text(_ waiting: [String], _ done: [String] = [], _ t: TimeInterval = 0) -> String {
+        Scene.bubbleText(SessionStatus(waiting: waiting.count, done: done.count, waitingNames: waiting, doneNames: done), Date(timeIntervalSinceReferenceDate: t))
+    }
+    check(text(["WEB"]) == "OK? WEB" && text([], ["WEB"]) == "DONE! WEB" && text([""]) == "OK?", "project name")
+    check(text(["WEB", "API"]) == "OK? WEB 1/2" && text(["WEB", "API"], [], 3) == "OK? API 2/2", "takes turns")
+    let long = String(repeating: "W", count: 40)
+    check([text([long]), text([], [long]), text([long, long]), text([], Array(repeating: long, count: 12))].allSatisfy { $0.count <= 16 }, "never too long")
+    // 캐릭터가 멈출 수 있는 모든 자리에서 말풍선이 화면 안에 들어가야 한다.
+    var s = SceneState(); s.status = SessionStatus(waiting: 1, waitingNames: [long])
+    let inside = (8...216).allSatisfy { x in
+        s.walkerX = Double(x); let c = Scene.walker(s), row = 2 * Canvas.width
+        return c.px[row] == c.px[0] && c.px[row + Canvas.width - 1] == c.px[0]
+    }
+    check(inside, "fits wherever the mascot stands")
+}
+
+section("Even pixels")
+do {
+    func fit(_ w: CGFloat, _ h: CGFloat, _ b: CGFloat) -> CGRect { PixelView.fit(CGSize(width: w, height: h), backing: b) }
+    check(fit(960, 640, 2) == CGRect(x: 0, y: 0, width: 960, height: 640), "1920x1280 fills the screen")
+    check(fit(1920, 1080, 1) == CGRect(x: 240, y: 60, width: 1440, height: 960), "1080p uses 6x")
+    check(fit(1920, 1080, 2).width == 1560 && fit(480, 320, 2).width == 480, "4K uses 13x; the small window is unchanged")
+    check(fit(120, 80, 1).width == 120, "smaller than the picture still fits")
+}
+
 section("Layout")
 do {
     func pages(_ c: Int, _ x: Int, _ a: Int) -> [[Int]] { Scene.pages(accounts(c, x, a).all).map { $0.map(\.accounts.count) } }
@@ -140,6 +211,9 @@ section("Session states")
 do {
     let dir = home.appendingPathComponent("sessions-test")
     try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    try! "waiting\nmy_app".write(to: dir.appendingPathComponent("s0"), atomically: true, encoding: .utf8)
+    check(SessionStatus.read(dir: dir).waitingNames == ["MY-APP"], "project name is read")
+    try! fm.removeItem(at: dir.appendingPathComponent("s0"))
     func put(_ v: String) {
         let t = dir.appendingPathComponent(".tmp"); try! v.write(to: t, atomically: false, encoding: .utf8)
         rename(t.path, dir.appendingPathComponent("s1").path)

@@ -15,14 +15,21 @@ enum Label {
             .filter { !$0.value.isEmpty }
     }
 
+    /// 픽셀 글꼴로 그릴 수 있는 글자만 남긴다. 남는 글자가 없으면 nil.
+    static func drawable(_ s: String) -> String? {
+        let t = s.uppercased().replacingOccurrences(of: "_", with: "-").filter(Canvas.canDraw).trimmingCharacters(in: .whitespaces)
+        return t.contains { $0.isLetter || $0.isNumber } ? t : nil
+    }
+
     static func short(_ s: String, _ max: Int) -> String {
         String(s.prefix(max)).trimmingCharacters(in: .whitespaces)
     }
 
     /// 화면에 쓸 이름. 같은 서비스에서 이름이 겹치면 번호를 붙인다(CLAUDE1, CLAUDE2).
-    static func name(_ a: Account, among all: [Account], _ labels: [String: String], max: Int) -> String {
+    static func name(_ a: Account, among all: [Account], _ labels: [String: String], aliases: [String: String] = [:], max: Int) -> String {
+        if let alias = aliases[a.id] { return short(alias, max) }
         func base(_ a: Account) -> String { short(labels[a.id] ?? a.kind.rawValue.uppercased(), max) }
-        let me = base(a), same = all.filter { $0.kind == a.kind && base($0) == me }
+        let me = base(a), same = all.filter { $0.kind == a.kind && aliases[$0.id] == nil && base($0) == me }
         guard same.count > 1, let i = same.firstIndex(of: a) else { return me }
         let n = String(i + 1)
         return short(me, max - n.count) + n
