@@ -24,16 +24,14 @@ struct Usage: Equatable {
 }
 
 enum ClaudeReader {
-    struct Login { var signedIn: Bool, org = "", identity = "" }
-
     /// 개인 요금제에도 조직 이름이 오므로 팀 요금제일 때만 org를 채운다.
-    static func status(_ a: Account, _ tool: URL) throws -> Login {
+    static func status(_ a: Account, _ tool: URL) throws -> Account.Login {
         a.prepare()
-        let d = try runTool(tool, ["auth", "status"], env: a.env(tool), cwd: a.dir, timeout: 20, anyStatus: true)
+        let d = try runTool(tool, ["auth", "status"], env: a.env(tool), cwd: a.workDir, timeout: 20, anyStatus: true)
         guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let on = j["loggedIn"] as? Bool else { throw Failure.format }
-        guard on else { return Login(signedIn: false) }
+        guard on else { return Account.Login(signedIn: false) }
         let team = ["team", "enterprise"].contains(j["subscriptionType"] as? String ?? "")
-        return Login(signedIn: true, org: team ? j["orgName"] as? String ?? "" : "",
+        return Account.Login(signedIn: true, org: team ? j["orgName"] as? String ?? "" : "",
                      identity: "\(j["orgId"] as? String ?? "") \(j["email"] as? String ?? "")")
     }
 
@@ -54,7 +52,7 @@ enum ClaudeReader {
     /// `/usage`는 CLI 내부 명령이라 토큰을 소비하지 않는다.
     private static func limits(_ a: Account, _ tool: URL) throws -> AccountUsage {
         let d = try runTool(tool, ["-p", "/usage", "--output-format", "json", "--no-session-persistence",
-                                   "--setting-sources", "", "--strict-mcp-config"], env: a.env(tool), cwd: a.dir, timeout: 40)
+                                   "--setting-sources", "", "--strict-mcp-config"], env: a.env(tool), cwd: a.workDir, timeout: 40)
         guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let text = j["result"] as? String else { throw Failure.format }
         let u = ClaudeUsageText.parse(text, now: Date())
         if u.fiveHour == nil && u.week == nil { throw Failure.format }
@@ -99,8 +97,22 @@ enum ClaudeUsageText {
 }
 
 enum CodexReader {
-    /// 공식 `codex app-server`에 한도와 워크스페이스 이름을 물어본다. 토큰을 소비하지 않는다.
+    /// 토큰을 소비하지 않는다.
     static func read(_ a: Account, _ tool: URL) throws -> AccountUsage {
+        let r = try ask(a, tool, ["account/rateLimits/read", "account/read"])
+        guard let weekly = parse(r[0]) else { throw Failure.format }
+        return AccountUsage(week: weekly, org: org(r[1]))
+    }
+
+    static func identity(_ a: Account, _ tool: URL) throws -> String { identity(try ask(a, tool, ["account/read"])[0]) }
+
+    static func identity(_ j: [String: Any]) -> String {
+        guard let a = (j["result"] as? [String: Any])?["account"] as? [String: Any], let mail = a["email"] as? String else { return "" }
+        return "\(a["workspaceName"] as? String ?? "") \(mail)"
+    }
+
+    /// 공식 `codex app-server`에 차례로 물어보고 같은 순서로 답을 돌려준다.
+    private static func ask(_ a: Account, _ tool: URL, _ methods: [String]) throws -> [[String: Any]] {
         let start = Date(), timeout = 20.0
         let p = Process(), input = Pipe(), out = Pipe()
         p.executableURL = tool; p.arguments = ["app-server"]
@@ -111,7 +123,7 @@ enum CodexReader {
         defer { limit.cancel(); if p.isRunning { _ = stop(p, after: 0) }; p.waitUntilExit() }
         func send(_ s: String) { try? input.fileHandleForWriting.write(contentsOf: Data((s + "\n").utf8)) }
         send(#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"pixeldesk","version":"1.0"}}}"#)
-        var buf = Data(), weekly: Limit?, account: [String: Any]?
+        var buf = Data(), answers: [Int: [String: Any]] = [:]
         while true {
             let chunk = out.fileHandleForReading.availableData
             if chunk.isEmpty { throw Date().timeIntervalSince(start) >= timeout ? Failure.timeout : .format }
@@ -122,15 +134,11 @@ enum CodexReader {
                 guard let j = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let id = j["id"] as? Int else { continue }
                 if id == 1 {
                     send(#"{"method":"initialized"}"#)
-                    send(#"{"id":2,"method":"account/rateLimits/read"}"#)
-                    send(#"{"id":3,"method":"account/read","params":{}}"#)
-                } else if id == 2 {
-                    weekly = parse(j)
-                    if weekly == nil { throw Failure.format }
-                } else if id == 3 {
-                    account = j
+                    for (i, m) in methods.enumerated() { send(#"{"id":\#(i + 2),"method":"\#(m)","params":{}}"#) }
+                } else {
+                    answers[id - 2] = j
+                    if answers.count == methods.count { return methods.indices.compactMap { answers[$0] } }
                 }
-                if let weekly, let account { return AccountUsage(week: weekly, org: org(account)) }
             }
         }
     }

@@ -12,6 +12,10 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var bubbles = false
     /// 자동 실행을 등록하지 않고 앱만 켠 경우 nil
     @Published private(set) var autoStart: Bool?
+    /// 계정 추가 창에서 고른 것
+    @Published var adding = false
+    @Published var newKind = Account.Kind.claude
+    @Published var newShared = false
     @Published var cliPath = UserDefaults.standard.string(forKey: "cliPath") ?? "" {
         didSet { UserDefaults.standard.set(cliPath.isEmpty ? nil : cliPath, forKey: "cliPath") }
     }
@@ -31,6 +35,16 @@ final class SettingsModel: ObservableObject {
 
     var accounts: [Account] { app.state.accounts.all }
     var account: Account? { accounts.first { $0.id == selected } }
+
+    func startAdding() { choose(newKind); adding = true }
+
+    /// 터미널 계정을 아직 넣지 않았으면 로그인이 필요 없는 그쪽을 먼저 권한다.
+    func choose(_ k: Account.Kind) { newKind = k; newShared = app.state.accounts.canAdd(k, shared: true) }
+
+    func finishAdding() {
+        adding = false
+        if let a = app.add(newKind, shared: newShared) { selected = a.id }
+    }
 
     private func loadName() { name = selected.flatMap { app.state.accounts.aliases[$0] } ?? ""; nameRefused = false }
 
@@ -246,12 +260,8 @@ struct AccountsTab: View {
                 }
                 Divider()
                 HStack(spacing: 4) {
-                    Menu {
-                        ForEach(Account.Kind.allCases.filter(m.app.state.accounts.canAdd), id: \.self) { k in
-                            Button(k.title) { if let a = m.app.add(k) { m.selected = a.id } }
-                        }
-                    } label: { Image(systemName: "plus") }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26)
+                    Button { m.startAdding() } label: { Image(systemName: "plus").frame(width: 18, height: 18) }
+                        .buttonStyle(.borderless)
                         .accessibilityLabel(tr("Add account", "계정 추가"))
                     Button { if let a = m.account { m.app.remove(a) } } label: { Image(systemName: "minus").frame(width: 18, height: 18) }
                         .buttonStyle(.borderless).disabled(m.account == nil)
@@ -268,6 +278,74 @@ struct AccountsTab: View {
             }
         }
         .frame(width: width).frame(maxHeight: .infinity)
+        .sheet(isPresented: $m.adding) { AddAccount(m: m) }
+    }
+}
+
+/// 서비스와 로그인 방식을 고른다. 세 서비스가 같은 순서를 따르고, 안 되는 것은 이유를 보여준다.
+struct AddAccount: View {
+    @ObservedObject var m: SettingsModel
+
+    var body: some View {
+        let k = m.newKind, list = m.app.state.accounts, found = CLI.find(k.rawValue) != nil
+        VStack(alignment: .leading, spacing: 14) {
+            Text(tr("Add Account", "계정 추가")).font(.headline)
+            HStack(spacing: 10) {
+                ForEach(Account.Kind.allCases, id: \.self) { s in
+                    Button { m.choose(s) } label: {
+                        VStack(spacing: 8) {
+                            PixelArt(rows: s.logo.rows, colors: s == .codex ? ["#": 0x8E8E93] : s.logo.colors, dot: 3).frame(height: 32)
+                            Text(s.title).fontWeight(s == k ? .semibold : .regular)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 10).modifier(Card(on: s == k))
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(s == k ? .isSelected : [])
+                }
+            }
+            option(true, tr("Use my terminal account", "터미널에서 쓰는 계정"),
+                   list.canAdd(k, shared: true) ? tr("Shows the account the \(k.rawValue) command is logged in to.", "\(k.rawValue) 명령에 로그인된 계정을 그대로 보여줍니다.")
+                       : tr("Already added.", "이미 추가했습니다."))
+            option(false, tr("Log in to another account", "다른 계정으로 로그인"),
+                   list.canAdd(k, shared: false) ? tr("Kept only in PixelDesk. Your terminal account does not change.", "PixelDesk에만 보관합니다. 터미널 계정은 바뀌지 않습니다.")
+                       : tr("Not available: \(k.rawValue) can keep only one login.", "지원하지 않음: \(k.rawValue)는 로그인을 하나만 저장할 수 있습니다."))
+            if !found {
+                Text(tr("The \(k.rawValue) command was not found. Install the official CLI first, or enter its folder under General > CLI folder.",
+                        "\(k.rawValue) 명령을 찾지 못했습니다. 공식 CLI를 먼저 설치하거나 일반 > CLI 폴더에 설치한 폴더를 입력하세요."))
+                    .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button(tr("Cancel", "취소")) { m.adding = false }.keyboardShortcut(.cancelAction)
+                Button(m.newShared ? tr("Add", "추가") : tr("Log In…", "로그인…")) { m.finishAdding() }
+                    .keyboardShortcut(.defaultAction).disabled(!found || !list.canAdd(k, shared: m.newShared))
+            }
+        }
+        .padding(20).frame(width: 440)
+    }
+
+    private func option(_ shared: Bool, _ title: String, _ text: String) -> some View {
+        let can = m.app.state.accounts.canAdd(m.newKind, shared: shared), on = can && m.newShared == shared
+        return Button { m.newShared = shared } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "largecircle.fill.circle" : "circle").foregroundStyle(on ? Color.accentColor : .secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(text).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10).modifier(Card(on: on))
+        }
+        .buttonStyle(.plain).disabled(!can).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+private struct Card: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        content.background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(on ? Color.accentColor : .clear, lineWidth: 2))
+            .contentShape(Rectangle())
     }
 }
 
@@ -280,7 +358,7 @@ struct AccountRow: View {
             PixelArt(rows: a.logo.rows, colors: a.kind == .codex ? ["#": 0x8E8E93] : a.logo.colors, dot: 2)
             VStack(alignment: .leading, spacing: 1) {
                 Text(app.state.accounts.title(a)).lineLimit(1)
-                Text(app.state.usage.orgs[a.id] ?? (a.shared ? tr("Terminal login", "터미널 로그인") : tr("Personal", "개인 계정")))
+                Text((app.state.usage.orgs[a.id] ?? tr("Personal", "개인 계정")) + (a.shared ? tr(" · Terminal", " · 터미널") : ""))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)

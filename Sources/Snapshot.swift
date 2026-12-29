@@ -16,7 +16,7 @@ func snapshot(_ path: String, _ mode: String?) {
         // -demo "claude:2,codex:1,agy:1" -teams NO
         for part in (UserDefaults.standard.string(forKey: "demo") ?? "claude:2,codex:1,agy:1").split(separator: ",") {
             let p = part.split(separator: ":")
-            if let k = Account.Kind(rawValue: String(p[0])) { for _ in 0..<(Int(p[1]) ?? 0) { _ = s.accounts.add(k) } }
+            if let k = Account.Kind(rawValue: String(p[0])) { for _ in 0..<(Int(p[1]) ?? 0) { _ = s.accounts.add(k, shared: k != .claude && s.accounts.of(k).isEmpty) } }
         }
     }
     if mode == "demo" {

@@ -41,8 +41,9 @@ Right-click the widget and choose **Settings…**, or open the app again while i
 The app is in Korean on Korean systems and in English otherwise.
 
 ### Accounts
-- Each Claude account has its own login, separate from the one in your terminal. You can add as many as you like.
-- The first Codex account and agy share your terminal login. More Codex accounts get their own login. agy has no official way to keep two logins, so there is only one.
+- Click **+** in Settings > Accounts, choose the service, then one of two ways to log in. Both work the same for every service:
+  - **Use my terminal account**: shows the account the command is already logged in to, with no extra login. One per service.
+  - **Log in to another account**: a login kept only in PixelDesk. Your terminal account does not change, and you can add as many as you like. Not available for agy, which can keep only one login.
 - Team accounts show the organization name and personal accounts show `CLAUDE`, `CODEX` or `AGY`. If all organization names start with the same word, it is dropped (`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). Set **Name** in Settings to use a short name of your own (English letters and numbers).
 
 ### What the screen means

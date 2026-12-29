@@ -16,7 +16,7 @@ func at(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
 func limit(_ p: Double, _ resetIn: TimeInterval, from: Date) -> Limit { Limit(percent: p, resetsAt: from + resetIn, updatedAt: from) }
 func accounts(_ claude: Int, _ codex: Int, _ agy: Int) -> AccountList {
     var l = AccountList()
-    for (k, n) in [(Account.Kind.claude, claude), (.codex, codex), (.agy, agy)] { for _ in 0..<n { _ = l.add(k) } }
+    for (k, n) in [(Account.Kind.claude, claude), (.codex, codex), (.agy, agy)] { for _ in 0..<n { _ = l.add(k, shared: k != .claude && l.of(k).isEmpty) } }
     return l
 }
 func tool(_ path: String, _ script: String = "exit 1") {
@@ -82,7 +82,7 @@ do {
 section("Account list")
 do {
     for n in ["claude", "codex", "agy"] { tool(".local/bin/" + n) }
-    check(AccountList.load().all.map(\.id) == ["claude-1", "codex", "agy"], "first run shows installed tools")
+    check(AccountList.load().all.map(\.id) == ["claude", "codex", "agy"], "first run shows the terminal logins")
     defaults.removeObject(forKey: "accountList")
     for n in ["zeta", "beta"] {
         try! fm.createDirectory(at: supportDir.appendingPathComponent("accounts/" + n), withIntermediateDirectories: true); usleep(20_000)
@@ -92,10 +92,17 @@ do {
     check(old.all.map(\.id) == ["zeta", "beta", "codex", "agy"] && old.hidden == ["zeta", "agy"], "settings of the old version are kept")
     check(AccountList.load() == old, "saved and loaded")
     var l = accounts(1, 1, 1)
-    let second = l.add(.codex), url = URL(fileURLWithPath: "/x/codex")
+    let second = l.add(.codex, shared: false), url = URL(fileURLWithPath: "/x/codex")
     check(second.env(url)["CODEX_HOME"] == second.dir.path && !second.shared, "second Codex has its own login")
-    check(l.of(.codex)[0].shared && !l.canAdd(.agy), "first Codex shares the terminal login; only one agy")
-    check(l.add(.claude, taken: ["claude-2"]).id == "claude-3", "used folder names are skipped")
+    check(l.add(.claude, shared: false, taken: ["claude-2"]).id == "claude-3", "used folder names are skipped")
+    var none = AccountList()
+    check(Account.Kind.allCases.allSatisfy { none.canAdd($0, shared: true) }, "every service can use the terminal login")
+    check(Account.Kind.allCases.filter { none.canAdd($0, shared: false) } == [.claude, .codex], "agy keeps only one login")
+    for k in Account.Kind.allCases {
+        let a = none.add(k, shared: true), e = a.env(url)
+        check(a.shared && !none.canAdd(k, shared: true) && e["CLAUDE_CONFIG_DIR"] == nil && e["CODEX_HOME"] == nil && a.workDir == home, "\(k): one terminal login, in its usual place")
+    }
+    let own = none.add(.claude, shared: false); check(own.env(url)["CLAUDE_CONFIG_DIR"] == own.dir.path && !own.shared, "separate Claude login")
     check(AccountList.parse(["claude/../x", "claude/..", "foo/a", "codex"], hidden: []).all.isEmpty, "unsafe ids are rejected")
 }
 
@@ -130,6 +137,37 @@ do {
     RunLoop.main.run(until: Date() + 1.5); check(!p.isRunning && app.logins.isEmpty && app.expired.isEmpty, "abandoned login is closed quietly")
     app.problems["claude-1"] = "why"; check(app.status(a).text == "why", "reason is shown in settings")
     App.loginLimit = 600; tool(".local/bin/claude")
+}
+
+section("Adding accounts")
+do {
+    func wait(_ done: () -> Bool) { let end = Date() + 8; while !done(), Date() < end { RunLoop.main.run(until: Date() + 0.05) } }
+    let mark = home.appendingPathComponent("signed-in"), log = home.appendingPathComponent("logins")
+    // 세 CLI 모두: 로그인하면 표시 파일이 생기고, 그 뒤에는 로그인된 것으로 답한다.
+    let script = """
+    f="$HOME/signed-in-$(basename "$0")"
+    case "$*" in
+      "auth status") [ -f "$f" ] && echo '{"loggedIn":true,"orgId":"o","email":"m"}' || echo '{"loggedIn":false}';;
+      "login status"|"login --status") [ -f "$f" ];;
+      "auth login --claudeai"|"login") touch "$f"; echo "$(basename "$0")" >> "$HOME/logins";;
+      *) exit 1;;
+    esac
+    """
+    for k in Account.Kind.allCases {
+        tool(".local/bin/" + k.rawValue, script)
+        let app = App(); app.state.accounts = AccountList()
+        let a = app.add(k, shared: true)!
+        wait { fm.fileExists(atPath: mark.path + "-" + k.rawValue) && app.logins.isEmpty }
+        check(a.shared && app.logins.isEmpty && fm.fileExists(atPath: mark.path + "-" + k.rawValue), "\(k): logs in when the terminal is logged out")
+        check(app.add(k, shared: true) == nil && app.state.accounts.all == [a], "\(k): the terminal login is added once")
+        app.removeNow(a); check(fm.fileExists(atPath: mark.path + "-" + k.rawValue), "\(k): removing keeps the terminal login")
+        _ = app.add(k, shared: true); RunLoop.main.run(until: Date() + 0.7)
+        check(app.logins.isEmpty, "\(k): nothing to do when already logged in")
+    }
+    let count = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").count
+    check(count == 3, "each service logged in exactly once")
+    check(CodexReader.identity(["result": ["account": ["email": "m", "workspaceName": "Acme"]]]) == "Acme m" && CodexReader.identity([:]) == "", "Codex accounts can be compared")
+    for k in Account.Kind.allCases { tool(".local/bin/" + k.rawValue) }
 }
 
 section("Aliases")

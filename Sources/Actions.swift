@@ -96,13 +96,23 @@ extension App {
         changed()
     }
 
+    /// shared: 터미널에서 쓰는 로그인을 그대로 보여준다. 아니면 PixelDesk에만 따로 로그인한다.
     @discardableResult
-    func add(_ k: Account.Kind) -> Account? {
+    func add(_ k: Account.Kind, shared: Bool) -> Account? {
+        guard state.accounts.canAdd(k, shared: shared) else { return nil }
         guard CLI.find(k.rawValue) != nil else { missing(k); return nil }
-        let a = state.accounts.add(k, taken: Set(AccountList.folders.map(\.lastPathComponent)))
+        let a = state.accounts.add(k, shared: shared, taken: Set(AccountList.folders.map(\.lastPathComponent)))
         state.accounts.save()
-        // 터미널 로그인을 공유하는 계정은 이미 로그인되어 있을 수 있다.
-        if a.shared { refresh(a) } else { startLogin(a) }
+        if shared {
+            // 터미널에 이미 로그인되어 있으면 그대로 쓰고, 아니면 로그인을 시작한다.
+            queue(a).async {
+                let on = (try? a.login())?.signedIn
+                DispatchQueue.main.async {
+                    guard self.state.accounts.all.contains(a) else { return }
+                    if on == false { self.startLogin(a); self.changed() } else { self.finishLogin(a) }
+                }
+            }
+        } else { startLogin(a) }
         changed()
         return a
     }
@@ -176,18 +186,16 @@ extension App {
     }
 
     func finishLogin(_ a: Account) {
-        let others = state.accounts.of(.claude).filter { $0 != a }
+        let others = state.accounts.of(a.kind).filter { $0 != a }, name = a.kind.title
         queue(a).async {
-            var problem: String?, ok = true
-            let failed = tr("The login did not finish. Please try again.", "로그인이 완료되지 않았습니다. 다시 시도해 주세요.")
-            if a.kind == .claude, let tool = a.cli {
-                let me = try? ClaudeReader.status(a, tool)
-                if me?.signedIn != true { problem = failed; ok = false }
-                else if others.contains(where: { (try? ClaudeReader.status($0, tool))?.identity == me?.identity }) {
-                    problem = tr("Another Claude entry already uses this account. To see a different one, switch account or organization in the browser and log in again.",
-                                 "다른 Claude 칸과 같은 계정입니다. 다른 계정을 보려면 브라우저에서 계정이나 조직을 바꾼 뒤 다시 로그인해 주세요.")
-                }
-            } else if a.signedIn() == false { problem = failed; ok = false }
+            var problem: String?
+            let me = try? a.login(), ok = me?.signedIn != false
+            if !ok {
+                problem = tr("The login did not finish. Please try again.", "로그인이 완료되지 않았습니다. 다시 시도해 주세요.")
+            } else if let id = me?.identity, !id.isEmpty, others.contains(where: { (try? $0.login())?.identity == id }) {
+                problem = tr("Another \(name) entry already uses this account. To see a different one, switch account or organization in the browser and log in again.",
+                             "다른 \(name) 칸과 같은 계정입니다. 다른 계정을 보려면 브라우저에서 계정이나 조직을 바꾼 뒤 다시 로그인해 주세요.")
+            }
             DispatchQueue.main.async {
                 guard self.state.accounts.all.contains(a) else { return }
                 // 로그인한 계정은 숨겨져 있었더라도 보여준다.
