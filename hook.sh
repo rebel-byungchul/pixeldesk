@@ -2,7 +2,8 @@
 # Claude Code 훅: 세션별 상태(working/waiting/done)만 파일로 남긴다. 대화나 도구 내용은 저장하지 않는다.
 # PixelDesk가 이 파일을 읽어 캐릭터 말풍선을 띄운다. 어떤 경우에도 Claude Code를 막지 않도록 항상 0으로 끝난다.
 d="$HOME/Library/Application Support/PixelDesk/sessions"
-set -- $(/usr/bin/jq -r '[.hook_event_name, .session_id, .notification_type // "-", .agent_id // "-"] | @tsv' 2>/dev/null)
+PATH="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"
+set -- $(jq -r '[.hook_event_name, .session_id, .notification_type // "-", .agent_id // "-"] | @tsv' 2>/dev/null)
 case "$2" in ''|*[!A-Za-z0-9_-]*) exit 0 ;; esac
 f="$d/$2"
 cur=$(cat "$f" 2>/dev/null)

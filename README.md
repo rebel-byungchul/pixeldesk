@@ -1,44 +1,69 @@
 # PixelDesk
 
-하기비스 미니 모니터(macOS 이름 `HDMI`, 1920x1280)용 픽셀 위젯. 시계, 시스템 상태, AI 사용량을 보여준다.
+[한국어](README.ko.md)
 
-![예시 화면](docs/demo.png)
+A pixel-art macOS widget that shows the time, system stats and your AI usage limits (Claude, Codex, agy), with a mascot that walks at the speed of your CPU. Made for a small desk monitor (1920x1280, 3:2), and it also runs as a small floating window.
 
-## 준비물
-- macOS와 Command Line Tools(`xcode-select --install`). Xcode는 필요 없다.
-- 사용량을 볼 서비스의 공식 CLI가 `~/.local/bin`에 있어야 한다: `claude`, `codex`, `agy`. 처음에는 설치된 서비스만 표시된다.
-- 작업 상태 말풍선을 쓰려면 `jq`(`/usr/bin/jq`)와 아래 훅 설정
+![Example](docs/demo.png)
 
-## 사용
+## Requirements
+- macOS with the Command Line Tools (`xcode-select --install`). Xcode is not needed.
+- The official CLI of each service you want to see: `claude`, `codex`, `agy`. Common install locations are searched (`~/.local/bin`, Homebrew, npm, nvm, bun, volta and others). For any other folder: `defaults write local.pixeldesk cliPath "/path/to/folder"`
+- `jq`, only for the speech bubbles. Recent macOS versions include it; otherwise `brew install jq`.
 
-- 설치/업데이트: `./install.sh` (`~/Applications`에 설치하고 로그인할 때 자동 실행)
-- 위젯에서 오른쪽 클릭: Claude 계정 2개/Codex/agy 로그인, 표시할 계정 선택, 캐릭터 선택(Claude 마스코트/고양이), 새로고침, 종료 (Codex와 agy는 터미널 로그인을 공유)
-- 다시 켜기: `open ~/Applications/PixelDesk.app`
-- 다른 모니터에 띄우기: `defaults write local.pixeldesk screen "모니터 이름"` 후 다시 실행
-- 디자인 확인: `build/PixelDesk.app/Contents/MacOS/PixelDesk --snapshot out.png [demo|empty]`
+## Install
+```sh
+git clone https://github.com/rebel-byungchul/pixeldesk.git
+cd pixeldesk
+./install.sh
+```
+This builds the app, puts it in `~/Applications` and starts it now and at every login. Run it again to update.
 
-## 캐릭터
-이 Mac의 CPU 사용률에 맞춰 걷는 속도와 다리 속도가 바뀐다. 평균 11% 미만이 10초쯤 이어지면 졸고(15% 이상이면 깸), 80% 이상이면 땀을 흘리며 뛴다(70% 미만이면 걷기).
+To uninstall, turn off the speech bubbles in the menu, then:
+```sh
+launchctl bootout gui/$(id -u)/local.pixeldesk
+rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
+```
+Accounts you added keep their logins until you choose Remove in the menu.
 
-## Claude Code 작업 상태와 알림
-- 설정: `./install.sh` 실행 후 `hooks.example.json`의 항목을 `~/.claude/settings.json`의 `hooks`에 합친다(기존 훅은 지우지 말 것).
-- 훅이 `hook.sh`를 실행해 세션별 상태만 저장한다. 말풍선 `OK?`는 승인·답변 대기, `DONE!`은 완료(10분 뒤 또는 클릭하면 사라짐), 점 세 개는 작업 중. 숫자는 세션 수.
-- 한도가 80%, 95%를 넘으면 해당 칸이 1분간 깜빡이고, 절반 넘게 쓴 한도가 초기화되면 색종이가 15초간 날린다.
-- `ERR`: 조회가 두 번 연속 실패했거나, 보여줄 값이 없는데 실패함.
+## Use
+Right-click the widget for everything:
+- **Accounts**: show or hide, log in, remove, or add more. If they do not fit on one screen, the panel turns pages every 8 seconds.
+- **Display**: any connected monitor, or a small window you can drag. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in. To get a small window instead, open the app again.
+- **Character**: Claude mascot or cat.
+- **Claude Code Speech Bubbles**: adds or removes the hooks in `~/.claude/settings.json`. Other settings are kept and a backup is saved next to the file.
 
-## AI 사용량 출처 (3분마다, 토큰 소비 없음)
-| 항목 | 출처 |
+The menu is in Korean on Korean systems and in English otherwise.
+
+### Accounts
+- Each Claude account has its own login, separate from the one in your terminal. You can add as many as you like.
+- The first Codex account and agy share your terminal login. More Codex accounts get their own login. agy has no official way to keep two logins, so there is only one.
+- Team accounts show the organization name and personal accounts show `CLAUDE`, `CODEX` or `AGY`. If all organization names start with the same word, it is dropped (`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`).
+
+### What the screen means
+| Sign | Meaning |
 |---|---|
-| Claude 1, 2 | 계정별 폴더(`~/Library/Application Support/PixelDesk/accounts/`)에 로그인해 둔 `claude -p /usage` |
-| Codex | `codex app-server`의 `account/rateLimits/read` 중 주간 한도 |
+| `OK?` / `DONE!` / three dots | Claude Code is waiting for you / finished (until clicked, or 10 minutes) / working |
+| Blinking limit | It just passed 80% or 95% |
+| Confetti | A limit you had used at least half of was reset |
+| `LOGIN` / `NO CLI` / `ERR` | Log in from the menu / CLI not found / the check failed |
+| Dimmed value / `RESET` | Not updated for 15 minutes / the reset time has passed |
+
+The mascot falls asleep when the CPU is idle and runs when it is above 80%.
+
+## Where the numbers come from
+Every 3 minutes, without using any tokens. The app itself never reads your login tokens; it only runs the official CLIs.
+
+| Service | Source |
+|---|---|
+| Claude | `claude -p /usage` |
+| Codex | `account/rateLimits/read` from `codex app-server` (weekly limit, or the longest one) |
 | agy | `agy usage --json` |
 
-15분 넘게 갱신되지 않은 값은 흐리게, 초기화 시각이 지난 값은 `RESET`으로 표시한다.
+The hooks store only a session ID and its state, never your conversation.
 
-이름은 팀 계정이면 조직 이름, 개인 계정이면 `CLAUDE`, `CODEX`, `AGY`로 표시한다. 조직 이름은 로그인 정보에서 읽고, 조직들이 같은 말로 시작하면 그 부분은 뺀다(`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). 앱은 토큰을 읽지 않는다.
+## Development
+`./build.sh`, then `build/PixelDesk.app/Contents/MacOS/PixelDesk --snapshot out.png demo -demo claude:3,codex:1` draws one frame with sample data.
 
-## 표시할 계정
-오른쪽 클릭 → `표시할 계정`에서 Claude 1, Claude 2, Codex, agy를 켜고 끈다. 고른 개수에 맞춰 배치가 바뀌고, 끈 계정은 조회하지 않는다.
-
-## 라이선스
-[MIT](LICENSE)
+## License
+[MIT](LICENSE). This is an unofficial project, not affiliated with Anthropic, OpenAI or Google. Their names and logos belong to them.

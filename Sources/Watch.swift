@@ -20,8 +20,7 @@ struct LimitWatcher {
 struct SessionStatus: Equatable {
     var waiting = 0, done = 0, working = 0
 
-    static let dir = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/PixelDesk/sessions")
+    static let dir = supportDir.appendingPathComponent("sessions")
 
     /// 비정상 종료된 세션이 남지 않도록 오래된 상태는 무시한다. dismissed 이전의 완료 표시는 숨긴다.
     static func read(now: Date = Date(), dismissed: Date = .distantPast, dir: URL = dir) -> SessionStatus {

@@ -20,9 +20,10 @@ func runTool(_ url: URL, _ args: [String], env: [String: String]? = nil, cwd: UR
 }
 
 /// 종료 코드만 필요할 때. 실행하지 못했거나 시간이 초과되면 nil.
-func exitCode(_ url: URL, _ args: [String], timeout: TimeInterval) -> Int32? {
+func exitCode(_ url: URL, _ args: [String], env: [String: String]? = nil, timeout: TimeInterval) -> Int32? {
     let p = Process()
     p.executableURL = url; p.arguments = args
+    if let env { p.environment = env }
     p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
     guard (try? p.run()) != nil else { return nil }
     let kill = DispatchWorkItem { if p.isRunning { p.terminate() } }

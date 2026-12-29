@@ -4,7 +4,7 @@ import Foundation
 enum Walker: String, CaseIterable {
     case claude, cat
 
-    var title: String { self == .claude ? "Claude 마스코트" : "고양이" }
+    var title: String { self == .claude ? tr("Claude mascot", "Claude 마스코트") : tr("Cat", "고양이") }
 
     /// 고른 캐릭터는 저장되어 다시 켜도 유지된다.
     static var selected: Walker {

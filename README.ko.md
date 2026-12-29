@@ -1,0 +1,69 @@
+# PixelDesk
+
+[English](README.md)
+
+시계, 시스템 상태, AI 사용 한도(Claude, Codex, agy)를 보여주는 macOS용 픽셀 위젯. 캐릭터가 CPU 사용률에 맞춰 걸어 다닌다. 작은 보조 모니터(1920x1280, 3:2)에 맞춰 만들었고, 작은 창으로도 쓸 수 있다.
+
+![예시 화면](docs/demo.png)
+
+## 준비물
+- macOS와 Command Line Tools(`xcode-select --install`). Xcode는 필요 없다.
+- 보고 싶은 서비스의 공식 CLI: `claude`, `codex`, `agy`. 흔한 설치 위치(`~/.local/bin`, Homebrew, npm, nvm, bun, volta 등)는 알아서 찾는다. 다른 폴더라면 `defaults write local.pixeldesk cliPath "/폴더/경로"`
+- `jq`: 말풍선을 쓸 때만 필요하다. 최신 macOS에는 들어 있고, 없으면 `brew install jq`
+
+## 설치
+```sh
+git clone https://github.com/rebel-byungchul/pixeldesk.git
+cd pixeldesk
+./install.sh
+```
+빌드해서 `~/Applications`에 설치하고, 지금과 로그인할 때마다 실행한다. 다시 실행하면 업데이트된다.
+
+지우려면 메뉴에서 말풍선을 끈 뒤 다음을 실행한다.
+```sh
+launchctl bootout gui/$(id -u)/local.pixeldesk
+rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
+```
+추가한 계정의 로그인은 메뉴에서 제거해야 지워진다.
+
+## 사용
+모든 설정은 위젯을 오른쪽 클릭하면 나온다.
+- **계정**: 표시, 로그인, 제거, 추가. 한 화면에 다 들어가지 않으면 8초마다 쪽을 넘긴다.
+- **표시할 곳**: 연결된 모니터나 끌어서 옮길 수 있는 작은 창. 고른 모니터를 빼면 숨고 다시 꽂으면 돌아온다. 모니터 없이 보려면 앱을 다시 연다.
+- **캐릭터**: Claude 마스코트 또는 고양이
+- **Claude Code 말풍선**: `~/.claude/settings.json`에 훅을 넣거나 뺀다. 다른 설정은 그대로 두고 옆에 백업을 만든다.
+
+메뉴는 시스템 언어가 한국어면 한국어, 아니면 영어로 나온다.
+
+### 계정
+- Claude 계정은 각각 터미널과 분리된 로그인을 쓰며, 원하는 만큼 추가할 수 있다.
+- 첫 Codex 계정과 agy는 터미널 로그인을 공유한다. Codex를 더 추가하면 따로 로그인한다. agy는 로그인을 나눠 둘 공식 방법이 없어 하나만 된다.
+- 팀 계정은 조직 이름, 개인 계정은 `CLAUDE`, `CODEX`, `AGY`로 표시한다. 조직 이름이 모두 같은 말로 시작하면 그 부분은 뺀다(`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`).
+
+### 화면 읽기
+| 표시 | 뜻 |
+|---|---|
+| `OK?` / `DONE!` / 점 세 개 | Claude Code가 승인·답변 대기 / 완료(클릭하거나 10분 지나면 사라짐) / 작업 중 |
+| 깜빡이는 한도 | 방금 80% 또는 95%를 넘음 |
+| 색종이 | 절반 넘게 쓴 한도가 초기화됨 |
+| `LOGIN` / `NO CLI` / `ERR` | 메뉴에서 로그인 필요 / CLI를 찾지 못함 / 조회 실패 |
+| 흐린 값 / `RESET` | 15분 넘게 갱신되지 않음 / 초기화 시각이 지남 |
+
+캐릭터는 CPU가 한가하면 졸고, 80%를 넘으면 뛴다.
+
+## 숫자의 출처
+3분마다 조회하며 토큰을 소비하지 않는다. 앱은 로그인 토큰을 직접 읽지 않고 공식 CLI만 실행한다.
+
+| 서비스 | 출처 |
+|---|---|
+| Claude | `claude -p /usage` |
+| Codex | `codex app-server`의 `account/rateLimits/read` (주간 한도, 없으면 가장 긴 한도) |
+| agy | `agy usage --json` |
+
+훅은 세션 ID와 상태만 저장하고 대화 내용은 저장하지 않는다.
+
+## 개발
+`./build.sh` 후 `build/PixelDesk.app/Contents/MacOS/PixelDesk --snapshot out.png demo -demo claude:3,codex:1`로 예시 데이터를 한 장 그려 볼 수 있다.
+
+## 라이선스
+[MIT](LICENSE). Anthropic, OpenAI, Google과 관계없는 비공식 프로젝트이며, 각 이름과 로고의 권리는 해당 회사에 있다.

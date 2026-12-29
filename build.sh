@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 APP=build/PixelDesk.app
-mkdir -p "$APP/Contents/MacOS"
+command -v swiftc >/dev/null || { echo "Command Line Tools required: xcode-select --install" >&2; exit 1; }
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp hook.sh hooks.sh hooks.example.json "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
