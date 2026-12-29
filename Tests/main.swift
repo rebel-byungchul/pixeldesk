@@ -192,12 +192,14 @@ do {
 
 section("Clock")
 do {
-    func draw(_ hour: Int, _ twelve: Bool) -> Canvas {
+    func draw(_ hour: Int, _ twelve: Bool, second: Int = 0) -> Canvas {
         var s = SceneState(); s.twelveHour = twelve; s.accounts = AccountList()
-        s.now = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 29, hour: hour, minute: 5, second: 0))!
+        s.now = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 29, hour: hour, minute: 5, second: second))!
         return Scene.base(s)
     }
     check(draw(9, false) != draw(9, true) && draw(0, true) != draw(12, true), "12-hour clock tells midnight from noon")
+    func colors(_ c: Canvas) -> Set<UInt32> { Set((5..<40).flatMap { y in c.px[(y * Canvas.width + 69)..<(y * Canvas.width + 94)] }) }
+    check(colors(draw(9, false)).contains(0xFF00_0000 | Palette.text) && colors(draw(9, false, second: 1)) == [0xFF00_0000 | Palette.bg, 0xFF00_0000 | Palette.panel], "colon dims instead of disappearing")
     // AM/PM(163~186) 말고는 같은 숫자
     func digits(_ c: Canvas) -> [UInt32] { (0..<Canvas.height).flatMap { y in c.px[(y * Canvas.width)..<(y * Canvas.width + 160)] } }
     check(digits(draw(0, true)) == digits(draw(12, false)) && digits(draw(23, true)) == digits(draw(11, false)), "0 is 12, 23 is 11")

@@ -62,13 +62,14 @@ enum Scene {
 
     private static func clock(_ c: inout Canvas, _ now: Date, twelveHour: Bool) {
         let d = Calendar(identifier: .gregorian).dateComponents([.month, .day, .weekday, .hour, .minute, .second], from: now)
-        let colon = d.second! % 2 == 0 ? ":" : " "
+        // 쌍점은 1초마다 밝아졌다 흐려진다.
+        c.text(":", 69, 5, d.second! % 2 == 0 ? Palette.text : Palette.panel, scale: 5)
         if twelveHour {
             // 자리가 바뀌지 않도록 한 자리 시각은 앞을 비운다.
-            c.text(String(format: "%2d%@%02d", (d.hour! + 11) % 12 + 1, colon, d.minute!), 9, 5, Palette.text, scale: 5)
+            c.text(String(format: "%2d %02d", (d.hour! + 11) % 12 + 1, d.minute!), 9, 5, Palette.text, scale: 5)
             c.text(d.hour! < 12 ? "AM" : "PM", 163, 6, Palette.dim, scale: 2)
         } else {
-            c.text(String(format: "%02d%@%02d", d.hour!, colon, d.minute!), 9, 5, Palette.text, scale: 5)
+            c.text(String(format: "%02d %02d", d.hour!, d.minute!), 9, 5, Palette.text, scale: 5)
         }
         let day = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][d.weekday! - 1]
         let dayColor = d.weekday == 1 ? Palette.red : d.weekday == 7 ? Palette.blue : Palette.yellow
