@@ -88,7 +88,7 @@ enum Scene {
         let hop = running || s.celebrating || (s.calling && s.walker == .cat)
         let y = hop && s.step % 2 == 1 ? 54 : 55
         if s.celebrating { confetti(&c, s.now) }
-        c.sprite(s.calling ? s.walker.calling(s.step) : s.walker.frame(s.step, asleep: s.asleep), x, y, ["#": s.walker.color])
+        c.sprite(s.calling ? s.walker.calling(s.step) : s.walker.frame(s.step, asleep: s.asleep), x, y, s.walker.colors)
         if s.calling {
             let waiting = s.status.waiting > 0
             bubble(&c, x, bubbleText(s.status, s.now), waiting ? Palette.yellow : Palette.green)

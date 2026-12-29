@@ -3,7 +3,7 @@ import AppKit
 /// --snapshot out.png [demo|empty] : 창 없이 한 장 그려 저장 (디자인 확인용)
 func snapshot(_ path: String, _ mode: String?) {
     var s = SceneState()
-    // 디자인 확인용: -stats '(gpu,battery,heat,uptime)' -twelveHour YES -walker cat -mood sleep|walk|run -status waiting|done|working -celebrate YES
+    // 디자인 확인용: -stats '(gpu,battery,heat,uptime)' -twelveHour YES -walker cat|dog|duck|slime|ghost|dino|robot -mood sleep|walk|run -status waiting|done|working -celebrate YES
     s.mood = Mood(UserDefaults.standard.string(forKey: "mood").flatMap(Mood.Kind.init) ?? .walk)
     switch UserDefaults.standard.string(forKey: "status") {
     case "waiting": s.status.waiting = 2; s.status.waitingNames = ["WEB-APP", "SERVER"]

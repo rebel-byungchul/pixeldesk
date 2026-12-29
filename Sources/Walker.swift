@@ -2,9 +2,33 @@ import Foundation
 
 /// 화면 가운데를 걸어 다니는 캐릭터. 16x10 도트, 다리 두 동작.
 enum Walker: String, CaseIterable {
-    case claude, cat
+    case claude, cat, dog, duck, slime, ghost, dino, robot
 
-    var title: String { self == .claude ? tr("Claude mascot", "Claude 마스코트") : tr("Cat", "고양이") }
+    var title: String {
+        switch self {
+        case .claude: return tr("Claude mascot", "Claude 마스코트")
+        case .cat: return tr("Cat", "고양이")
+        case .dog: return tr("Dog", "강아지")
+        case .duck: return tr("Duck", "오리")
+        case .slime: return tr("Slime", "슬라임")
+        case .ghost: return tr("Ghost", "유령")
+        case .dino: return tr("Dinosaur", "공룡")
+        case .robot: return tr("Robot", "로봇")
+        }
+    }
+
+    /// Claude와 고양이는 한 가지 색이라 아래에 따로 그린다.
+    private var sprites: Sprites? {
+        switch self {
+        case .claude, .cat: return nil
+        case .dog: return .dog
+        case .duck: return .duck
+        case .slime: return .slime
+        case .ghost: return .ghost
+        case .dino: return .dino
+        case .robot: return .robot
+        }
+    }
 
     /// 고른 캐릭터는 저장되어 다시 켜도 유지된다.
     static var selected: Walker {
@@ -12,14 +36,12 @@ enum Walker: String, CaseIterable {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "walker") }
     }
 
-    var color: UInt32 { self == .claude ? 0xD97757 : Palette.orange }
+    var colors: [Character: UInt32] { sprites?.colors ?? ["#": self == .claude ? 0xD97757 : Palette.orange] }
 
     func frame(_ step: Int, asleep: Bool = false) -> [String] {
-        if asleep { return self == .claude ? Self.claudeAsleep : Self.catAsleep }
-        switch self {
-        case .claude: return Self.claudeBody + Self.claudeLegs[step % 2]
-        case .cat: return Self.catBody + Self.catLegs[step % 2]
-        }
+        if let s = sprites { return asleep ? s.sleep : s.walk[step % 2] }
+        if self == .cat { return asleep ? Self.catAsleep : Self.catBody + Self.catLegs[step % 2] }
+        return asleep ? Self.claudeAsleep : Self.claudeBody + Self.claudeLegs[step % 2]
     }
 
     private static let claudeBody = [
@@ -46,8 +68,9 @@ enum Walker: String, CaseIterable {
     ]
     private static let catLegs = [["...#.#....#.#...", "..#...#..#...#.."], ["....##....##....", "....#.#..#.#...."]]
 
-    /// 말풍선을 띄울 때의 동작. Claude는 팔을 흔들고 고양이는 가만히 선다.
+    /// 말풍선을 띄울 때의 동작. Claude는 팔을 흔들고 고양이는 제자리에서 뛴다.
     func calling(_ step: Int) -> [String] {
+        if let s = sprites { return s.call[step % 2] }
         let legs = ["...#.#....#.#...", "...#.#....#.#..."]
         if self == .cat { return Self.catBody + legs }
         return (step % 2 == 0 ? Self.claudeBody : Self.claudeWave) + legs

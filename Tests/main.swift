@@ -170,6 +170,26 @@ do {
     check(fit(120, 80, 1).width == 120, "smaller than the picture still fits")
 }
 
+section("Characters")
+do {
+    var bad: [String] = [], still: [String] = [], drawn: Set<[UInt32]> = []
+    for w in Walker.allCases {
+        let frames = [w.frame(0), w.frame(1), w.calling(0), w.calling(1), w.frame(0, asleep: true)]
+        if !frames.allSatisfy({ $0.count == 10 && $0.allSatisfy { r in r.count == 16 && r.allSatisfy { $0 == "." || w.colors[$0] != nil } } }) { bad.append(w.rawValue) }
+        // 걷기, 부르기, 잠자기가 화면에서 서로 달라야 한다.
+        func draw(_ step: Double, _ set: (inout SceneState) -> Void = { _ in }) -> [UInt32] {
+            var s = SceneState(); s.walker = w; s.walkerX = 60; s.stride = step; s.mood = Mood(); s.status = SessionStatus(); set(&s)
+            return Scene.walker(s).px
+        }
+        let call = { (s: inout SceneState) in s.status.waiting = 1 }, sleep = { (s: inout SceneState) in s.mood = Mood(.sleep) }
+        if Set([draw(0), draw(1), draw(0, call), draw(1, call), draw(0, sleep)]).count != 5 { still.append(w.rawValue) }
+        drawn.insert(draw(0))
+    }
+    check(bad.isEmpty, "every frame is 16x10 with known colors \(bad)")
+    check(still.isEmpty, "every character moves, calls and sleeps \(still)")
+    check(drawn.count == Walker.allCases.count && Walker.allCases.count == 8, "all characters look different")
+}
+
 section("Computer status")
 do {
     check(StatItem.parse(["gpu", "", "gpu", "nope", "cpu"]) == [.gpu, nil, nil, nil] && StatItem.parse([]).count == 4, "saved choice is cleaned up")

@@ -96,7 +96,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             case .general: c = NSHostingController(rootView: GeneralTab(m: model)); title = tr("General", "일반"); icon = "gearshape"; height = 240
             case .widget: c = NSHostingController(rootView: WidgetTab(m: model)); title = tr("Widget", "위젯"); icon = "menubar.dock.rectangle"; height = 460
             case .accounts: c = NSHostingController(rootView: AccountsTab(m: model)); title = tr("Accounts", "계정"); icon = "person.2"; height = 460
-            case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 300
+            case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 390
             case .about: c = NSHostingController(rootView: AboutTab()); title = tr("About", "정보"); icon = "info.circle"; height = 280
             }
             c.title = title; c.preferredContentSize = NSSize(width: width, height: height)
@@ -344,13 +344,13 @@ struct CharacterTab: View {
     var body: some View {
         Form {
             Section(tr("Character", "캐릭터")) {
-                HStack(spacing: 14) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 14) {
                     ForEach(Walker.allCases, id: \.self) { w in
                         let on = m.app.state.walker == w
                         Button { m.app.setWalker(w) } label: {
-                            VStack(spacing: 10) {
-                                PixelArt(rows: w.frame(0), colors: ["#": w.color], dot: 5)
-                                    .frame(maxWidth: .infinity).frame(height: 84)
+                            VStack(spacing: 6) {
+                                PixelArt(rows: w.frame(0), colors: w.colors, dot: 5)
+                                    .frame(maxWidth: .infinity).frame(height: 74)
                                     .background(Color(Palette.bg), in: RoundedRectangle(cornerRadius: 8))
                                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(on ? Color.accentColor : .clear, lineWidth: 3))
                                 Text(w.title).fontWeight(on ? .semibold : .regular)
