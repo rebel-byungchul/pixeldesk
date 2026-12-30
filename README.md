@@ -31,7 +31,7 @@ Right-click the widget and choose **Settings…**, or open the app again while i
 
 ![Settings](docs/settings.png)
 
-- **General**: open at login, and where to show the widget: any connected monitor, or a small window you can drag. The picture is scaled in whole steps so all pixels stay the same size, which can leave a border. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in.
+- **General**: open at login, and where to show the widget: any connected monitor, or a small window you can drag. The picture is scaled in whole steps so all pixels stay the same size, which can leave a border. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in. You can also dim the widget at night (it draws a dark layer; the monitor's backlight stays as it is) and get a macOS notification when a limit passes 80% or 95%, or resets after heavy use.
 - **Widget**: 12-hour or 24-hour clock, and what each of the four status positions shows: CPU, memory, GPU, download, upload, disk space, disk read, disk write, swap, battery, heat level, time since restart, or nothing. Only what you choose is measured.
 - **Accounts**: add, remove, show or hide, rename and log in. Each account shows its status, its limits and, if a check failed, why. If they do not fit on one screen, the panel turns pages every 8 seconds.
 - **Character**: Claude mascot, cat, dog, duck, slime, ghost, dinosaur or robot, and the Claude Code speech bubbles. Turning the bubbles on adds hooks to `~/.claude/settings.json`; other settings are kept and a backup is saved next to the file.

@@ -57,6 +57,26 @@ extension App {
         StatItem.chosen = state.items
         nextNetwork = .distantPast; refreshStats(); changed()
     }
+    /// 밝기를 고르는 동안은 낮에도 위젯에서 잠깐 미리 보여준다.
+    func setNight(_ n: Night) {
+        if n.brightness != night.brightness { nightPreview = Date() + 3 }
+        night = n; n.save(); changed()
+    }
+
+    func setNotify(_ on: Bool, done: @escaping () -> Void) {
+        guard on else { Notify.on = false; return done() }
+        Notify.ask { ok in
+            Notify.on = ok; done()
+            if ok {
+                Notify.send("test", ("PixelDesk", tr("Notifications are on. You will hear about limits here.", "알림을 켰습니다. 이제 한도 소식을 여기로 알려드립니다.")))
+            } else {
+                self.confirm(tr("Notifications are not allowed", "알림이 허용되지 않았습니다"),
+                             tr("Allow PixelDesk in System Settings > Notifications, then turn this on again.", "시스템 설정 > 알림에서 PixelDesk를 허용한 뒤 다시 켜 주세요."),
+                             tr("Open System Settings", "시스템 설정 열기")) { Notify.openSystemSettings() }
+            }
+        }
+    }
+
     func setWalker(_ w: Walker) { Walker.selected = w; state.walker = w; changed() }
 
     // MARK: 계정
@@ -102,7 +122,7 @@ extension App {
         guard state.accounts.canAdd(k, shared: shared) else { return nil }
         guard CLI.find(k.rawValue) != nil else { missing(k); return nil }
         let a = state.accounts.add(k, shared: shared, taken: Set(AccountList.folders.map(\.lastPathComponent)))
-        state.accounts.save()
+        state.accounts.fresh.insert(a.id)
         if shared {
             // 터미널에 이미 로그인되어 있으면 그대로 쓰고, 아니면 로그인을 시작한다.
             queue(a).async {
@@ -125,7 +145,8 @@ extension App {
         confirm(tr("Remove \(title)?", "\(title)을(를) 제거할까요?"), text, tr("Remove", "제거"), destructive: true) { self.removeNow(a) }
     }
 
-    func removeNow(_ a: Account) {
+    /// discard: 로그인한 적이 없는 폴더라 휴지통에 남기지 않는다.
+    func removeNow(_ a: Account, discard: Bool = false) {
         logins.removeValue(forKey: a)?.terminate()
         state.accounts.remove(a); state.accounts.save()
         problems[a.id] = nil
@@ -137,7 +158,8 @@ extension App {
         guard !a.shared else { return }
         queue(a).async {
             a.logout()
-            try? FileManager.default.trashItem(at: a.dir, resultingItemURL: nil)
+            if discard { try? FileManager.default.removeItem(at: a.dir) }
+            else { try? FileManager.default.trashItem(at: a.dir, resultingItemURL: nil) }
         }
     }
 
@@ -161,7 +183,7 @@ extension App {
             DispatchQueue.main.async {
                 guard let self, self.logins[a] === p else { return } // 다시 누른 경우 이전 시도는 무시
                 self.logins[a] = nil
-                if self.expired.remove(a) != nil { self.refresh(a) } else { self.finishLogin(a) }
+                if self.expired.remove(a) != nil { self.abandon(a) } else { self.finishLogin(a) }
                 self.changed()
             }
         }
@@ -174,6 +196,7 @@ extension App {
             }
         } catch {
             logins[a] = nil
+            if state.accounts.fresh.contains(a.id) { removeNow(a, discard: true) }
             alert(tr("Could not start the login", "로그인을 시작하지 못했습니다"), error.localizedDescription)
         }
     }
@@ -183,6 +206,18 @@ extension App {
         guard let p = logins[a] else { return }
         expired.insert(a)
         _ = stop(p, after: 0)
+    }
+
+    /// 로그인을 그만두면 새로 추가하던 계정은 지운다. 그만두기 직전에 로그인이 끝났으면 그대로 쓴다.
+    private func abandon(_ a: Account) {
+        guard state.accounts.fresh.contains(a.id) else { return refresh(a) }
+        queue(a).async {
+            let on = (try? a.login())?.signedIn == true
+            DispatchQueue.main.async {
+                guard self.state.accounts.fresh.contains(a.id), self.logins[a] == nil else { return }
+                if on { self.finishLogin(a) } else { self.removeNow(a, discard: true) }
+            }
+        }
     }
 
     func finishLogin(_ a: Account) {
@@ -198,10 +233,13 @@ extension App {
             }
             DispatchQueue.main.async {
                 guard self.state.accounts.all.contains(a) else { return }
+                let title = self.state.accounts.title(a)
+                if !ok, self.state.accounts.fresh.contains(a.id) { self.removeNow(a, discard: true) }
+                self.state.accounts.fresh.remove(a.id)
                 // 로그인한 계정은 숨겨져 있었더라도 보여준다.
                 self.state.usage.values[a.id]?.org = nil // 조직이 바뀌었을 수 있다
-                if ok { self.show(a, true) } else { self.refresh(a) }
-                if let problem { self.alert(tr("Check the \(self.state.accounts.title(a)) login", "\(self.state.accounts.title(a)) 로그인을 확인해 주세요"), problem) }
+                if ok { self.show(a, true) } else if self.state.accounts.all.contains(a) { self.refresh(a) }
+                if let problem { self.alert(tr("Check the \(title) login", "\(title) 로그인을 확인해 주세요"), problem) }
             }
         }
     }

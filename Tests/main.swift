@@ -170,6 +170,52 @@ do {
     for k in Account.Kind.allCases { tool(".local/bin/" + k.rawValue) }
 }
 
+section("Unfinished logins and switched accounts")
+do {
+    func wait(_ done: () -> Bool) { let end = Date() + 8; while !done(), Date() < end { RunLoop.main.run(until: Date() + 0.05) } }
+    let out = "case \"$2\" in login) exec sleep 30;; status) echo '{\"loggedIn\":false}';; *) exit 1;; esac"
+    for shared in [true, false] {
+        tool(".local/bin/claude", out)
+        let app = App(); app.state.accounts = AccountList(); app.state.accounts.save()
+        let a = app.add(.claude, shared: shared)!
+        wait { app.logins[a] != nil }
+        check(app.state.accounts.shown.isEmpty && AccountList.load().all.isEmpty, "shared \(shared): not on the widget or saved before login")
+        app.cancelLogin(a); wait { app.state.accounts.all.isEmpty }; if !shared { wait { !fm.fileExists(atPath: a.dir.path) } }
+        check(app.state.accounts.all.isEmpty && app.state.accounts.fresh.isEmpty && !fm.fileExists(atPath: a.dir.path), "shared \(shared): cancelled account is gone")
+    }
+    // 이미 쓰던 계정은 다시 로그인하다 취소해도 남는다.
+    tool(".local/bin/claude", out)
+    let app = App(); app.state.accounts = .parse(["claude/claude-1"], hidden: []); let old = app.state.accounts.all[0]
+    app.startLogin(old); app.cancelLogin(old); wait { app.logins.isEmpty }; RunLoop.main.run(until: Date() + 0.5)
+    check(app.state.accounts.all == [old], "an existing account stays after a cancelled login")
+
+    func org(_ o: String, _ p: Int) { tool(".local/bin/claude", "case \"$1\" in auth) echo '{\"loggedIn\":true,\"subscriptionType\":\"team\",\"orgName\":\"\(o)\"}';; *) echo '{\"result\":\"Current session: \(p)% used\"}';; esac") }
+    org("Acme-One", 70); let t = app.add(.claude, shared: true)!; wait { app.state.usage.orgs[t.id] != nil }
+    check(app.state.accounts.shown.contains(t) && AccountList.load().all.contains(t), "shown and saved once logged in")
+    org("Acme-Two", 5); app.refresh(t); wait { app.state.usage.orgs[t.id] == "Acme-Two" }
+    check(app.state.usage.orgs[t.id] == "Acme-Two", "a terminal account switched outside the app gets its new name")
+    check(!app.state.celebrating, "the other account's lower usage is not a reset")
+    tool(".local/bin/claude")
+}
+
+section("Night and notifications")
+do {
+    var n = Night(); var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    check([1320, 1439, 0, 419].allSatisfy(n.covers) && ![420, 1319, 720].contains(where: n.covers), "across midnight")
+    n.from = 60; n.to = 120; check(n.covers(60) && !n.covers(120) && !n.covers(0), "within a day")
+    n.to = 60; check((0..<1440).allSatisfy(n.covers), "same start and end is all day")
+    let one = Date(timeIntervalSince1970: 3600); check(n.shade(one, calendar: utc) == 0, "off by default")
+    n.on = true; n.brightness = 0.25; check(n.shade(one, calendar: utc) == 0.75, "shade")
+    n.save(); check(Night.load() == n, "saved"); defaults.set(9999, forKey: "nightFrom"); defaults.set(0.0, forKey: "nightBrightness")
+    check(Night.load().from == 1320 && Night.load().brightness == 0.1, "broken values never make the screen black")
+    for k in ["night", "nightFrom", "nightTo", "nightBrightness"] { defaults.removeObject(forKey: k) }
+
+    let now = Date(), l = Limit(percent: 80.4, resetsAt: now + 2 * 86400 + 7 * 3600 + 5, updatedAt: now, window: "WEEK")
+    let t = Notify.text(.crossed, account: "Claude 1", kind: "week", l, now: now)
+    check(t.title == "Claude 1" && t.body.contains("80%") && t.body.contains("2") && t.body.contains("7"), "limit text: \(t.body)")
+    check(!Notify.text(.reset, account: "a", kind: "5h", l, now: now).body.contains("%") && !Notify.on, "reset text; off by default")
+}
+
 section("Aliases")
 do {
     let app = App(), l = accounts(2, 0, 0); app.state.accounts = l

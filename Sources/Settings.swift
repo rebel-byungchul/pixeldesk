@@ -12,6 +12,26 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var bubbles = false
     /// 자동 실행을 등록하지 않고 앱만 켠 경우 nil
     @Published private(set) var autoStart: Bool?
+    @Published private(set) var notify = Notify.on
+    @Published private(set) var notifyBlocked = false
+
+    func setNotify(_ on: Bool) { app.setNotify(on) { [weak self] in self?.loadNotify() } }
+    private func loadNotify() {
+        notify = Notify.on
+        Notify.blocked { [weak self] in self?.notifyBlocked = $0 }
+    }
+
+    func night<T>(_ k: WritableKeyPath<Night, T>) -> Binding<T> {
+        Binding(get: { self.app.night[keyPath: k] }, set: { var n = self.app.night; n[keyPath: k] = $0; self.app.setNight(n) })
+    }
+
+    /// 시각만 쓰므로 날짜는 아무 날이나 된다. 서머타임이 바뀌는 날을 피한다.
+    func nightTime(_ k: WritableKeyPath<Night, Int>) -> Binding<Date> {
+        let cal = Calendar.current, day = cal.date(from: DateComponents(year: 2026, month: 1, day: 15))!, m = night(k)
+        return Binding(get: { cal.date(byAdding: .minute, value: m.wrappedValue, to: day)! },
+                       set: { let d = cal.dateComponents([.hour, .minute], from: $0); m.wrappedValue = d.hour! * 60 + d.minute! })
+    }
+
     /// 계정 추가 창에서 고른 것
     @Published var adding = false
     @Published var newKind = Account.Kind.claude
@@ -26,7 +46,7 @@ final class SettingsModel: ObservableObject {
         loadName(); reload()
     }
 
-    func reload() { bubbles = Hooks.run("status") == 0; autoStart = AutoStart.enabled }
+    func reload() { bubbles = Hooks.run("status") == 0; autoStart = AutoStart.enabled; loadNotify() }
 
     func changed() {
         if account == nil { selected = app.state.accounts.all.first?.id }
@@ -107,7 +127,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         for t in Tab.allCases {
             let c: NSViewController, title: String, icon: String, height: CGFloat
             switch t {
-            case .general: c = NSHostingController(rootView: GeneralTab(m: model)); title = tr("General", "일반"); icon = "gearshape"; height = 240
+            case .general: c = NSHostingController(rootView: GeneralTab(m: model)); title = tr("General", "일반"); icon = "gearshape"; height = 500
             case .widget: c = NSHostingController(rootView: WidgetTab(m: model)); title = tr("Widget", "위젯"); icon = "menubar.dock.rectangle"; height = 460
             case .accounts: c = NSHostingController(rootView: AccountsTab(m: model)); title = tr("Accounts", "계정"); icon = "person.2"; height = 460
             case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 390
@@ -199,6 +219,25 @@ struct GeneralTab: View {
                 Text(tr("On a monitor the widget fills the whole screen. If you unplug it, the widget hides until it is back. Drag the small window to move it.",
                         "모니터를 고르면 화면 전체에 표시합니다. 모니터를 빼면 숨고 다시 꽂으면 돌아옵니다. 작은 창은 끌어서 옮길 수 있습니다."))
                     .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(tr("Dim at night", "밤에 어둡게"), isOn: m.night(\.on))
+                if m.app.night.on {
+                    DatePicker(tr("From", "시작"), selection: m.nightTime(\.from), displayedComponents: .hourAndMinute)
+                    DatePicker(tr("To", "끝"), selection: m.nightTime(\.to), displayedComponents: .hourAndMinute)
+                    Slider(value: m.night(\.brightness), in: 0.1...0.8) { Text(tr("Brightness", "밝기")) }
+                }
+            }
+            Section {
+                Toggle(tr("Limit notifications", "한도 알림"), isOn: Binding(get: { m.notify }, set: m.setNotify))
+            } footer: {
+                if m.notifyBlocked {
+                    Button(tr("Blocked in System Settings. Open…", "시스템 설정에서 막혀 있습니다. 열기…")) { Notify.openSystemSettings() }.buttonStyle(.link)
+                } else {
+                    Text(tr("A macOS notification when a limit passes 80% or 95%, or resets after you used at least half of it.",
+                            "한도가 80%, 95%를 넘거나, 절반 넘게 쓴 한도가 초기화되면 macOS 알림을 보냅니다."))
+                        .foregroundStyle(.secondary)
+                }
             }
             Section {
                 TextField(tr("CLI folder", "CLI 폴더"), text: $m.cliPath, prompt: Text(tr("Found automatically", "자동으로 찾기")))

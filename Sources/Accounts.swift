@@ -64,13 +64,13 @@ struct Account: Hashable {
         return Login(signedIn: true, identity: kind == .codex ? (try? CodexReader.identity(self, tool)) ?? "" : "")
     }
 
-    /// knownOrg: 지난 조회에서 확인한 조직 이름
+    /// knownOrg: 지난 조회에서 확인한 조직 이름. 터미널 로그인은 앱 밖에서 바뀔 수 있어 매번 새로 확인한다.
     func usage(knownOrg: String? = nil) throws -> AccountUsage {
         guard let tool = cli else { return AccountUsage(missingCLI: true) }
         prepare()
         do {
             switch kind {
-            case .claude: return try ClaudeReader.usage(self, tool, knownOrg: knownOrg)
+            case .claude: return try ClaudeReader.usage(self, tool, knownOrg: shared ? nil : knownOrg)
             case .codex: return try CodexReader.read(self, tool)
             case .agy: return try AgyReader.read(self, tool)
             }
@@ -84,8 +84,10 @@ struct Account: Hashable {
 /// 계정 목록, 숨긴 계정, 별명. UserDefaults에 저장한다.
 struct AccountList: Equatable {
     var all: [Account] = [], hidden: Set<String> = [], aliases: [String: String] = [:]
+    /// 방금 추가해 아직 로그인을 마치지 않은 계정. 위젯에 보이지 않고 저장하지도 않으며, 로그인을 그만두면 사라진다.
+    var fresh: Set<String> = []
 
-    var shown: [Account] { all.filter { !hidden.contains($0.id) } }
+    var shown: [Account] { all.filter { !hidden.contains($0.id) && !fresh.contains($0.id) } }
     func of(_ k: Account.Kind) -> [Account] { all.filter { $0.kind == k } }
 
     /// 메뉴에 쓰는 이름. 같은 서비스가 여럿이면 번호를 붙인다.
@@ -109,7 +111,7 @@ struct AccountList: Equatable {
         return a
     }
 
-    mutating func remove(_ a: Account) { all.removeAll { $0 == a }; hidden.remove(a.id); aliases[a.id] = nil }
+    mutating func remove(_ a: Account) { all.removeAll { $0 == a }; hidden.remove(a.id); fresh.remove(a.id); aliases[a.id] = nil }
 
     static var folders: [URL] {
         let fm = FileManager.default
@@ -148,7 +150,7 @@ struct AccountList: Equatable {
     }
 
     func save() {
-        UserDefaults.standard.set(all.map { "\($0.kind.rawValue)/\($0.id)" }, forKey: "accountList")
+        UserDefaults.standard.set(all.filter { !fresh.contains($0.id) }.map { "\($0.kind.rawValue)/\($0.id)" }, forKey: "accountList")
         UserDefaults.standard.set(hidden.sorted(), forKey: "hiddenAccounts")
         UserDefaults.standard.set(aliases, forKey: "aliases")
     }

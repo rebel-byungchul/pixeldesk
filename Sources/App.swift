@@ -41,11 +41,16 @@ final class PixelView: NSView {
             l.contentsGravity = .resize
             layer?.addSublayer(l)
         }
+        night.backgroundColor = .black; night.opacity = 0
+        layer?.addSublayer(night)
     }
     required init?(coder: NSCoder) { fatalError() }
 
     /// 캐릭터가 움직이는 띠(stage)를 나머지 화면(base) 위에 겹쳐, 움직일 때 그 띠만 바꾼다.
     private let base = CALayer(), stage = CALayer()
+    /// 밤에 화면 전체를 덮는 검은 막. 그림을 다시 그리지 않는다.
+    private let night = CALayer()
+    var shade = 0.0 { didSet { if shade != oldValue { night.opacity = Float(shade) } } }
     private var baseKey: Scene.BaseKey?, stageCanvas: Canvas?
 
     /// 도트 크기가 모두 같도록 화면 픽셀의 정수 배로만 키우고 가운데에 둔다.
@@ -63,6 +68,7 @@ final class PixelView: NSView {
         let f = PixelView.fit(bounds.size, backing: window?.backingScaleFactor ?? 1)
         let k = f.width / CGFloat(Canvas.width), size = f.size, o = f.origin
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        night.frame = bounds
         base.frame = CGRect(origin: o, size: size)
         stage.frame = CGRect(x: o.x, y: o.y + CGFloat(Canvas.height - Scene.stage.upperBound) * k,
                              width: size.width, height: CGFloat(Scene.stage.count) * k)
@@ -103,6 +109,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var watcher = LimitWatcher(saved: UserDefaults.standard.data(forKey: "lastLimits"))
     var resetsChecked = Date(), holdUntil = Date.distantPast
     var dismissed = Date.distantPast
+    var night = Night.load(), nightPreview = Date.distantPast
     var pending: Set<Account> = []
     var logins: [Account: Process] = [:], expired: Set<Account> = []
     /// 마지막 조회가 실패한 이유. 메뉴에서 보여준다.
@@ -236,9 +243,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.problems[a.id] = nil
                 self.state.usage.failures[a.id] = 0
                 self.state.usage.values[a.id] = u
-                self.watch("\(a.id).5h", u.fiveHour)
-                self.watch("\(a.id).week", u.week)
-                self.watch("\(a.id).fable", u.fable)
+                // 터미널에서 다른 계정으로 바꾸면 이전 계정의 한도와 비교하지 않는다.
+                if let org = u.org, let old = last?.org, org != old { self.watcher.forget(a.id) }
+                self.watch(a, "5h", u.fiveHour)
+                self.watch(a, "week", u.week)
+                self.watch(a, "fable", u.fable)
                 UserDefaults.standard.set(self.watcher.saved, forKey: "lastLimits")
                 if let org = u.org { self.state.usage.orgs[a.id] = org.isEmpty ? nil : org; self.saveNames() }
             }
@@ -249,8 +258,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func saveNames() { UserDefaults.standard.set(state.usage.orgs, forKey: "names") }
 
     /// 80%, 95%를 넘으면 1분간 깜빡이고, 절반 넘게 쓴 한도가 초기화되면 15초간 축하한다.
-    func watch(_ id: String, _ l: Limit?) {
-        switch watcher.update(id, l) {
+    func watch(_ a: Account, _ kind: String, _ l: Limit?) {
+        let id = "\(a.id).\(kind)", event = watcher.update(id, l)
+        if let event, let l {
+            let org = state.usage.orgs[a.id].map { " · \($0)" } ?? ""
+            Notify.send(id, Notify.text(event, account: state.accounts.title(a) + (state.accounts.aliases[a.id] == nil ? org : ""), kind: kind, l))
+        }
+        switch event {
         case .crossed: state.blink[id] = Date() + 60
         case .reset: state.blink[id] = nil; state.celebrateUntil = Date() + 15
         case nil: break
@@ -282,6 +296,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if state.walkerX > Double(Canvas.width) { state.walkerX = -16 }
             state.stride += min(1, 0.25 + state.stats.cpu * 0.75)
         }
+        view.shade = now < nightPreview ? 1 - night.brightness : night.shade(now)
         view.show(state)
         updateTimer()
     }
