@@ -1,28 +1,28 @@
 import CoreGraphics
 
-/// 240x160 픽셀 버퍼. 화면(1920x1280)에 정확히 8배로 확대된다.
+/// 픽셀 버퍼. 기본은 240x160이고(1920x1280의 1/8), 화면 비율에 따라 늘어난다.
 /// 자주 바뀌는 부분만 따로 그릴 수 있게 가로 띠 하나만 담을 수도 있다. 좌표는 항상 전체 화면 기준이다.
 struct Canvas: Equatable {
     static let width = 240, height = 160
-    let rows: Range<Int>
+    let width: Int, rows: Range<Int>
     private(set) var px: [UInt32]
 
-    init(background: UInt32, rows: Range<Int> = 0..<Canvas.height) {
-        self.rows = rows
-        px = Array(repeating: Canvas.pack(background), count: Canvas.width * rows.count)
+    init(background: UInt32, width: Int = Canvas.width, rows: Range<Int> = 0..<Canvas.height) {
+        self.rows = rows; self.width = width
+        px = Array(repeating: Canvas.pack(background), count: width * rows.count)
     }
 
-    /// 띠를 제자리에 덮어 그린다.
-    mutating func paste(_ band: Canvas) {
-        let start = (band.rows.lowerBound - rows.lowerBound) * Canvas.width
+    /// 폭이 같은 띠를 y줄부터 덮어 그린다.
+    mutating func paste(_ band: Canvas, at y: Int) {
+        let start = (y - rows.lowerBound) * width
         px.replaceSubrange(start..<(start + band.px.count), with: band.px)
     }
 
     private static func pack(_ rgb: UInt32) -> UInt32 { 0xFF00_0000 | rgb }
 
     mutating func dot(_ x: Int, _ y: Int, _ c: UInt32) {
-        guard x >= 0, x < Canvas.width, rows.contains(y) else { return }
-        px[(y - rows.lowerBound) * Canvas.width + x] = Canvas.pack(c)
+        guard x >= 0, x < width, rows.contains(y) else { return }
+        px[(y - rows.lowerBound) * width + x] = Canvas.pack(c)
     }
 
     mutating func rect(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ c: UInt32) {
@@ -70,8 +70,8 @@ struct Canvas: Equatable {
         px.withUnsafeBytes { raw in
             guard let p = CGDataProvider(data: CFDataCreate(nil, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)) else { return nil }
             let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-            return CGImage(width: Canvas.width, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32,
-                           bytesPerRow: Canvas.width * 4, space: Canvas.space,
+            return CGImage(width: width, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32,
+                           bytesPerRow: width * 4, space: Canvas.space,
                            bitmapInfo: info, provider: p, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         }
     }

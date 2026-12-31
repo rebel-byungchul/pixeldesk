@@ -81,22 +81,45 @@ final class SettingsModel: ObservableObject {
     func setAutoStart(_ on: Bool) { AutoStart.set(on); autoStart = AutoStart.enabled }
 }
 
-/// 로그인할 때 자동 실행. install.sh가 만든 LaunchAgent를 켜고 끈다. 지금 실행 중인 앱에는 영향이 없다.
+/// 로그인할 때 자동 실행. install.sh와 같은 LaunchAgent를 켜고 끄며, 내려받은 앱이라 없으면 만든다. 지금 실행 중인 앱에는 영향이 없다.
 enum AutoStart {
     static let label = "local.pixeldesk"
     private static let launchctl = URL(fileURLWithPath: "/bin/launchctl")
 
     static var enabled: Bool? {
-        guard FileManager.default.fileExists(atPath: home.appendingPathComponent("Library/LaunchAgents/\(label).plist").path),
-              let d = try? runTool(launchctl, ["print-disabled", "gui/\(getuid())"], timeout: 5) else { return nil }
+        guard let program = program(plist) else { return canInstall(Bundle.main.bundleURL) ? false : nil }
+        guard FileManager.default.isExecutableFile(atPath: program) else { return canInstall(Bundle.main.bundleURL) ? false : nil } // 앱을 옮겼거나 지웠다
+        guard let d = try? runTool(launchctl, ["print-disabled", "gui/\(getuid())"], timeout: 5) else { return nil }
         return parse(String(decoding: d, as: UTF8.self))
+    }
+
+    private static var plist: URL { home.appendingPathComponent("Library/LaunchAgents/\(label).plist") }
+
+    static func program(_ plist: URL) -> String? {
+        (NSDictionary(contentsOf: plist)?["ProgramArguments"] as? [String])?.first
+    }
+
+    /// 다운로드 폴더나 macOS가 격리한 임시 위치에서 켠 앱은 경로가 사라질 수 있어, 응용 프로그램 폴더에 있을 때만 등록한다.
+    static func canInstall(_ app: URL) -> Bool {
+        app.pathExtension == "app" && ["/Applications", home.appendingPathComponent("Applications").path].contains(app.deletingLastPathComponent().path)
+    }
+
+    static func install(_ app: URL, to plist: URL) {
+        let d: [String: Any] = ["Label": label, "ProgramArguments": [app.appendingPathComponent("Contents/MacOS/PixelDesk").path],
+                                "RunAtLoad": true, "KeepAlive": ["SuccessfulExit": false], "ProcessType": "Interactive"]
+        try? FileManager.default.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? PropertyListSerialization.data(fromPropertyList: d, format: .xml, options: 0).write(to: plist, options: .atomic)
     }
 
     static func parse(_ text: String) -> Bool {
         !text.split(separator: "\n").contains { $0.contains("\"\(label)\"") && ($0.hasSuffix("disabled") || $0.hasSuffix("true")) }
     }
 
-    static func set(_ on: Bool) { _ = exitCode(launchctl, [on ? "enable" : "disable", "gui/\(getuid())/\(label)"], timeout: 5) }
+    static func set(_ on: Bool) {
+        let app = Bundle.main.bundleURL
+        if on, canInstall(app), !(program(plist).map(FileManager.default.isExecutableFile(atPath:)) ?? false) { install(app, to: plist) }
+        _ = exitCode(launchctl, [on ? "enable" : "disable", "gui/\(getuid())/\(label)"], timeout: 5)
+    }
 }
 
 /// 탭을 바꾸면 창 위쪽은 그대로 두고 높이만 내용에 맞춘다.
@@ -130,7 +153,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             let c: NSViewController, title: String, icon: String, height: CGFloat
             switch t {
             case .general: c = NSHostingController(rootView: GeneralTab(m: model)); title = tr("General", "일반"); icon = "gearshape"; height = 600
-            case .widget: c = NSHostingController(rootView: WidgetTab(m: model)); title = tr("Widget", "위젯"); icon = "menubar.dock.rectangle"; height = 460
+            case .widget: c = NSHostingController(rootView: WidgetTab(m: model)); title = tr("Widget", "위젯"); icon = "menubar.dock.rectangle"; height = 520
             case .accounts: c = NSHostingController(rootView: AccountsTab(m: model)); title = tr("Accounts", "계정"); icon = "person.2"; height = 460
             case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 390
             case .about: c = NSHostingController(rootView: AboutTab()); title = tr("About", "정보"); icon = "info.circle"; height = 280
@@ -209,6 +232,11 @@ struct GeneralTab: View {
             Section {
                 if let on = m.autoStart {
                     Toggle(tr("Open at login", "로그인할 때 자동 실행"), isOn: Binding(get: { on }, set: m.setAutoStart))
+                } else {
+                    Toggle(isOn: .constant(false)) {
+                        Text(tr("Open at login", "로그인할 때 자동 실행"))
+                        Text(tr("Move PixelDesk to the Applications folder first.", "먼저 PixelDesk를 응용 프로그램 폴더로 옮기세요."))
+                    }.disabled(true)
                 }
                 Picker(tr("Show on", "표시할 곳"), selection: Binding(get: { Placement.screen }, set: { m.app.setScreen($0) })) {
                     Text(tr("Small window", "작은 창")).tag(String?.none)
@@ -267,9 +295,10 @@ struct WidgetTab: View {
 
     var body: some View {
         let s = m.app.state
+        var preview = s; let _ = preview.layout = .normal // 어떤 모니터든 같은 모양으로 미리 보여준다
         Form {
             Section {
-                if let i = Scene.base(s).image()?.cropping(to: CGRect(x: 0, y: 0, width: Canvas.width, height: 56)) {
+                if let i = Scene.base(preview).image()?.cropping(to: CGRect(x: 0, y: 0, width: Canvas.width, height: 56)) {
                     Image(decorative: i, scale: 1).interpolation(.none).resizable()
                         .frame(width: CGFloat(Canvas.width) * 2, height: 112)
                         .clipShape(RoundedRectangle(cornerRadius: 8)).frame(maxWidth: .infinity)
@@ -290,6 +319,13 @@ struct WidgetTab: View {
                         ForEach(StatItem.allCases, id: \.self) { Text($0.title).tag(StatItem?.some($0)) }
                     }
                 }
+            }
+            Section {
+                Toggle(tr("Demo mode", "데모 모드"), isOn: Binding(get: { m.app.demo }, set: m.app.setDemo))
+            } footer: {
+                Text(tr("For photos and videos. Account names, usage and project names on the widget become samples. Turns off when PixelDesk restarts.",
+                        "사진과 영상을 찍을 때 켜세요. 위젯의 계정 이름, 사용량, 프로젝트 이름이 예시로 바뀝니다. PixelDesk를 다시 켜면 꺼집니다."))
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

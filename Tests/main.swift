@@ -251,11 +251,62 @@ do {
 
 section("Even pixels")
 do {
-    func fit(_ w: CGFloat, _ h: CGFloat, _ b: CGFloat) -> CGRect { PixelView.fit(CGSize(width: w, height: h), backing: b) }
-    check(fit(960, 640, 2) == CGRect(x: 0, y: 0, width: 960, height: 640), "1920x1280 fills the screen")
-    check(fit(1920, 1080, 1) == CGRect(x: 240, y: 60, width: 1440, height: 960), "1080p uses 6x")
-    check(fit(1920, 1080, 2).width == 1560 && fit(480, 320, 2).width == 480, "4K uses 13x; the small window is unchanged")
-    check(fit(120, 80, 1).width == 120, "smaller than the picture still fits")
+    func fit(_ w: CGFloat, _ h: CGFloat, _ b: CGFloat) -> (Layout, CGRect) { PixelView.fit(CGSize(width: w, height: h), backing: b) }
+    check(fit(960, 640, 2) == (Layout.normal, CGRect(x: 0, y: 0, width: 960, height: 640)), "1920x1280 looks as before")
+    check(fit(480, 320, 2) == (Layout.normal, CGRect(x: 0, y: 0, width: 480, height: 320)), "the small window looks as before")
+    check(fit(120, 80, 1).1.width == 120, "smaller than the picture still fits")
+    let screens = [(1920, 480), (1920, 440), (1280, 400), (1480, 320), (2560, 720), (480, 1920), (400, 1280), (1080, 1920), (720, 1280), (1920, 1080), (2560, 1600), (3840, 2160), (1280, 800), (800, 480), (1024, 600), (1024, 768), (1280, 1024), (1080, 1080), (3440, 1440)]
+    var empty: [String] = [], cut: [String] = []
+    for (w, h) in screens {
+        let (l, dot) = Layout.fit(Double(w), Double(h))
+        if dot != dot.rounded() || Double(w) - Double(l.width) * dot >= dot || Double(h) - Double(l.height) * dot >= dot { empty.append("\(w)x\(h)") }
+        // 계정이 많아도 모든 줄이 칸 안에 있고, 테두리 오른쪽과 아래로 넘치지 않는다.
+        for (c, x, a) in [(2, 1, 1), (4, 2, 1), (0, 1, 0), (0, 0, 0)] {
+            var s = SceneState(); s.layout = l; s.accounts = accounts(c, x, a); s.now = Date(timeIntervalSinceReferenceDate: 0)
+            for a in s.accounts.all { let m = Limit(percent: 100, resetsAt: s.now + 600_000, updatedAt: s.now); s.usage.values[a.id] = AccountUsage(fiveHour: m, week: m, fable: a.kind == .claude ? Limit(percent: 100, resetsAt: s.now + 90_000, updatedAt: s.now) : nil) }
+            let p = l.panel, room = p.h - 4, pages = Scene.pages(s.accounts.all, l)
+            let px = Scene.base(s), border = px.px[(p.y + 1) * l.width + p.x]
+            let right = (p.y + 1..<p.y + p.h - 1).allSatisfy { px.px[$0 * l.width + p.x + p.w - 1] == border && (p.x + p.w == l.width || px.px[$0 * l.width + p.x + p.w] == px.px[0]) }
+            if px.width != l.width || px.rows.count != l.height || !right || p.y + p.h > l.height || pages.flatMap({ $0 }).flatMap(\.accounts).count != s.accounts.all.count
+                || pages.contains(where: { $0.map(\.height).reduce(0, +) > room }) { cut.append("\(w)x\(h) \(c)/\(x)/\(a)") }
+        }
+    }
+    check(empty.isEmpty, "every monitor shape is filled to the edge \(empty)")
+    check(cut.isEmpty, "nothing is cut off on any monitor shape \(cut)")
+    // 캐릭터 띠는 AI 칸과 상태 줄에 겹치지 않는다.
+    check(screens.allSatisfy { w, h in let l = Layout.fit(Double(w), Double(h)).layout; return l.stage + Scene.stage.count <= l.height && (l.kind == .wide ? l.panel.y + l.panel.h < l.stage + 1 : l.stage + 17 < l.panel.y - 3) }, "the mascot has its own strip")
+}
+
+section("Demo mode")
+do {
+    let app = App(); apps.append(app); let l = accounts(2, 1, 1); app.state.accounts = l
+    app.state.usage.orgs = [l.all[0].id: "Secret-One", l.all[2].id: "Secret-Two"]; app.state.accounts.aliases = [l.all[1].id: "SECRET"]
+    app.state.usage.values[l.all[0].id] = AccountUsage(needsLogin: true)
+    app.state.status = SessionStatus(waiting: 1, waitingNames: ["SECRET"])
+    let before = app.state.accounts
+    check(!app.demo && app.shown.accounts == before, "off at first")
+    app.setDemo(true)
+    var clean = true, seen: Set<String> = []
+    for i in 0..<20 {
+        app.state.now = Date(timeIntervalSinceReferenceDate: Double(i)); let s = app.shown
+        if "\(s.usage) \(s.accounts) \(s.status)".uppercased().contains("SECRET") || s.usage.values.values.contains(where: \.needsLogin) { clean = false }
+        seen.insert(s.celebrating ? "party" : s.status.waiting > 0 ? "ask" : s.status.done > 0 ? "done" : "walk")
+    }
+    check(clean, "no real name, account state or project is shown")
+    check(seen.count == 4, "every animation takes a turn")
+    check(app.shown.accounts.all.map(\.kind) == l.all.map(\.kind) && app.state.accounts == before, "same services, and the real state is untouched")
+    check(app.view.menu?.items.contains { $0.action == #selector(App.endDemo) } == true, "the menu can turn it off")
+    app.endDemo(); check(!app.demo && app.shown.accounts == before, "back to real")
+}
+
+section("Open at login")
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), plist = dir.appendingPathComponent("a/x.plist")
+    AutoStart.install(URL(fileURLWithPath: "/Applications/PixelDesk.app"), to: plist)
+    check(AutoStart.program(plist) == "/Applications/PixelDesk.app/Contents/MacOS/PixelDesk", "a downloaded app registers itself")
+    check(AutoStart.canInstall(URL(fileURLWithPath: "/Applications/PixelDesk.app")) && !AutoStart.canInstall(URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/y/d/PixelDesk.app"))
+          && !AutoStart.canInstall(home.appendingPathComponent("Downloads/PixelDesk.app")), "only from an Applications folder")
+    try? FileManager.default.removeItem(at: dir)
 }
 
 section("Characters")

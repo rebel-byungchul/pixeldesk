@@ -1,0 +1,20 @@
+# v1.8 같은 태그를 올리면 테스트한 뒤 앱을 만들어 Releases에 올린다.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./test.sh
+      - run: ./release.sh
+      - name: Check the tag matches the app version
+        run: test "v$(defaults read "$PWD/build/PixelDesk.app/Contents/Info" CFBundleShortVersionString)" = "$GITHUB_REF_NAME"
+      - run: gh release create "$GITHUB_REF_NAME" build/PixelDesk.zip build/PixelDesk.zip.sha256 --title "PixelDesk ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

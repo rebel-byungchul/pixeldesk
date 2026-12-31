@@ -54,26 +54,29 @@ final class PixelView: NSView {
     private var baseKey: Scene.BaseKey?, stageCanvas: Canvas?
 
     /// 도트 크기가 모두 같도록 화면 픽셀의 정수 배로만 키우고 가운데에 둔다.
-    static func fit(_ size: CGSize, backing: CGFloat) -> CGRect {
-        let w = size.width * backing, h = size.height * backing
-        let exact = min(w / CGFloat(Canvas.width), h / CGFloat(Canvas.height)), k = exact >= 1 ? floor(exact) : exact
-        let fw = CGFloat(Canvas.width) * k, fh = CGFloat(Canvas.height) * k
-        return CGRect(x: floor((w - fw) / 2) / backing, y: floor((h - fh) / 2) / backing, width: fw / backing, height: fh / backing)
+    static func fit(_ size: CGSize, backing: CGFloat) -> (Layout, CGRect) {
+        let w = size.width * backing, h = size.height * backing, (l, k) = Layout.fit(w, h)
+        let fw = CGFloat(l.width) * k, fh = CGFloat(l.height) * k
+        return (l, CGRect(x: floor((w - fw) / 2) / backing, y: floor((h - fh) / 2) / backing, width: fw / backing, height: fh / backing))
     }
 
     override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); needsLayout = true }
 
     override func layout() {
         super.layout()
-        let f = PixelView.fit(bounds.size, backing: window?.backingScaleFactor ?? 1)
-        let k = f.width / CGFloat(Canvas.width), size = f.size, o = f.origin
+        let (l, f) = PixelView.fit(bounds.size, backing: window?.backingScaleFactor ?? 1)
+        let k = f.width / CGFloat(l.width), size = f.size, o = f.origin
+        fitted = l
         CATransaction.begin(); CATransaction.setDisableActions(true)
         night.frame = bounds
         base.frame = CGRect(origin: o, size: size)
-        stage.frame = CGRect(x: o.x, y: o.y + CGFloat(Canvas.height - Scene.stage.upperBound) * k,
+        stage.frame = CGRect(x: o.x, y: o.y + CGFloat(l.height - l.stage - Scene.stage.count) * k,
                              width: size.width, height: CGFloat(Scene.stage.count) * k)
         CATransaction.commit()
     }
+
+    /// 지금 크기에 맞는 배치
+    private(set) var fitted = Layout.normal
 
     /// 달라진 부분만 다시 그린다.
     func show(_ s: SceneState) {
@@ -101,6 +104,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let queues = Dictionary(uniqueKeysWithValues: Account.Kind.allCases.map { ($0, DispatchQueue(label: $0.rawValue, qos: .utility)) })
     let statsQueue = DispatchQueue(label: "stats", qos: .utility)
     var state = SceneState()
+    var demo = false
+    /// 화면에 그릴 상태
+    var shown: SceneState { demo ? Demo.scene(state) : state }
     var timer: Timer?
     var resting = false, screensAsleep = false
     var nextStats = Date.distantPast, nextNetwork = Date.distantPast, nextUsage = Date.distantPast, nextStatus = Date.distantPast
@@ -146,7 +152,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 보이지 않으면 완전히 멈추고, 캐릭터가 자는 동안은 1초에 한 번만 움직인다.
     func updateTimer() {
         guard window.isVisible, !screensAsleep else { timer?.invalidate(); timer = nil; return }
-        let rest = state.asleep && !state.blinking
+        let s = shown, rest = s.asleep && !s.blinking
         if timer != nil, rest == resting { return }
         timer?.invalidate(); resting = rest
         // 쉴 때는 시계가 제때 바뀌도록 초가 바뀌는 순간에 맞춘다.
@@ -297,16 +303,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard window.isVisible else { return }
         if due(&nextStatus, every: 1) { refreshStatus(); refreshAfterReset(now) }
         state.now = now
-        if state.calling {
+        if view.needsLayout { view.layoutSubtreeIfNeeded() }
+        if state.layout != view.fitted { state.layout = view.fitted }
+        let s = shown
+        if s.calling {
             state.stride += 0.3
-        } else if !state.asleep {
+        } else if !s.asleep {
             // CPU가 바쁠수록 빨리 걷고, 다리도 그만큼 빨리 움직인다(초당 2~8번).
-            state.walkerX += max(0.4 + state.stats.cpu * 5, state.wantsAttention ? 3 : 0)
-            if state.walkerX > Double(Canvas.width) { state.walkerX = -16 }
-            state.stride += min(1, 0.25 + state.stats.cpu * 0.75)
+            state.walkerX += max(0.4 + s.stats.cpu * 5, s.wantsAttention ? 3 : 0)
+            if state.walkerX > Double(s.layout.width) { state.walkerX = -16 }
+            state.stride += min(1, 0.25 + s.stats.cpu * 0.75)
         }
         view.shade = now < nightPreview ? 1 - night.brightness : night.shade(now)
-        view.show(state)
+        view.show(shown)
         updateTimer()
     }
 }

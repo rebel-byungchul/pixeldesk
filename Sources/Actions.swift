@@ -16,6 +16,7 @@ extension App {
         m.addItem(withTitle: tr("Settings…", "설정…"), action: #selector(showSettings), keyEquivalent: ",").target = self
         m.addItem(withTitle: tr("Refresh Now", "지금 새로고침"), action: #selector(refreshUsage), keyEquivalent: "").target = self
         if Handoff.on { m.addItem(handoffItem()) }
+        if demo { m.addItem(withTitle: tr("Turn Off Demo Mode", "데모 모드 끄기"), action: #selector(endDemo), keyEquivalent: "").target = self }
         m.addItem(.separator())
         m.addItem(withTitle: tr("Quit PixelDesk", "PixelDesk 종료"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         return m
@@ -35,6 +36,9 @@ extension App {
         for sub in [app, edit] { bar.addItem(withTitle: sub.title, action: nil, keyEquivalent: "").submenu = sub }
         return bar
     }
+
+    func setDemo(_ on: Bool) { demo = on; view.menu = contextMenu(); updateTimer(); settings?.model.changed() }
+    @objc func endDemo() { setDemo(false) }
 
     @objc func showSettings() { openSettings(nil) }
 

@@ -2,16 +2,32 @@
 
 [English](README.md)
 
-시계, 시스템 상태, AI 사용 한도(Claude, Codex, agy, Cursor, Copilot, Grok, DeepSeek, Qwen, MiniMax, Muse)를 보여주는 macOS용 픽셀 위젯. 캐릭터가 CPU 사용률에 맞춰 걸어 다닌다. 작은 보조 모니터(1920x1280, 3:2)에 맞춰 만들었고, 작은 창으로도 쓸 수 있다.
+**남는 미니 모니터를 픽셀 AI 대시보드로 바꿔 주는 macOS 앱.** 별도 기기나 펌웨어가 필요 없다. 작은 화면을 꽂으면 시계, 시스템 상태, AI 사용 한도(Claude, Codex, agy, Cursor, Copilot, Grok, DeepSeek, Qwen, MiniMax, Muse)를 보여주고, 캐릭터가 CPU 사용률에 맞춰 걸어 다닌다. 모니터가 없으면 작은 창으로 쓸 수 있다.
 
 ![PixelDesk](docs/demo.gif)
 
+모니터 모양에 맞춰 배치가 바뀐다. 3:2, 16:9, 1920x480 같은 가로형, 480x1920 같은 세로형을 모두 채운다.
+
+![가로형, 3:2, 세로형 모니터](docs/monitors.png)
+
 ## 준비물
-- macOS와 Command Line Tools(`xcode-select --install`). Xcode는 필요 없다.
+- macOS 13 이상, Apple 칩 또는 인텔. macOS 27과 Apple 칩에서 확인했다. 그보다 오래된 버전과 인텔은 빌드만 되고 아직 실제로 써 보지는 못했다.
 - 보고 싶은 서비스의 공식 CLI(명령은 [아래](#숫자의-출처) 참고). DeepSeek는 CLI가 없어 API 키가 필요하다. 흔한 설치 위치(`~/.local/bin`, Homebrew, npm, nvm, bun, volta 등)는 알아서 찾는다. 다른 폴더라면 설정 > 일반에 입력한다.
 - `jq`: 말풍선을 쓸 때만 필요하다. 최신 macOS에는 들어 있고, 없으면 `brew install jq`
 
 ## 설치
+### 내려받기
+1. [PixelDesk.zip](https://github.com/rebel-byungchul/pixeldesk/releases/latest/download/PixelDesk.zip)을 받아 압축을 풀고 PixelDesk를 응용 프로그램 폴더로 옮긴다.
+2. Apple 공증을 받지 않은 앱이라 처음에는 macOS가 막는다. 한 번 연 뒤 시스템 설정 > 개인정보 보호 및 보안에서 **그래도 열기**를 누르거나, 다음을 실행한다.
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/PixelDesk.app
+   ```
+3. 저절로 켜지게 하려면 설정 > 일반에서 **로그인할 때 자동 실행**을 켠다.
+
+이 파일은 여기 있는 소스로 [GitHub Actions](.github/workflows/release.yml)가 테스트하고 만든다. 업데이트할 때는 PixelDesk를 종료하고 앱을 바꿔 넣는다.
+
+### 직접 빌드하기
+Command Line Tools(`xcode-select --install`)만 있으면 된다. Xcode는 필요 없다.
 ```sh
 git clone https://github.com/rebel-byungchul/pixeldesk.git
 cd pixeldesk
@@ -22,7 +38,7 @@ cd pixeldesk
 지우려면 설정에서 말풍선을 끈 뒤 다음을 실행한다.
 ```sh
 launchctl bootout gui/$(id -u)/local.pixeldesk
-rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
+rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app # 또는 /Applications/PixelDesk.app
 ```
 추가한 계정의 로그인은 설정에서 제거해야 지워진다.
 
@@ -31,8 +47,8 @@ rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
 
 ![설정 창](docs/settings.png)
 
-- **일반**: 로그인할 때 자동 실행, 표시할 곳(연결된 모니터나 끌어서 옮길 수 있는 작은 창). 도트 크기가 고르도록 정수 배로만 키우므로 테두리가 남을 수 있다. 고른 모니터를 빼면 숨고 다시 꽂으면 돌아온다. 정한 시간에 화면을 어둡게 하거나(검은 막을 덮으며 모니터 백라이트는 그대로다), 한도가 80%, 95%를 넘거나 많이 쓴 한도가 초기화될 때 macOS 알림을 받을 수도 있다.
-- **위젯**: 12시간제·24시간제, 상태 줄 네 칸에 보여줄 항목. CPU, 메모리, GPU, 다운로드, 업로드, 디스크 사용량, 디스크 읽기, 디스크 쓰기, 스왑, 배터리, 발열 단계, 켜진 시간 중에서 고르거나 비워 둔다. 고른 항목만 측정한다.
+- **일반**: 로그인할 때 자동 실행, 표시할 곳(연결된 모니터나 끌어서 옮길 수 있는 작은 창). 도트 크기는 모두 같고, 배치가 늘어나 화면을 채운다. 고른 모니터를 빼면 숨고 다시 꽂으면 돌아온다. 정한 시간에 화면을 어둡게 하거나(검은 막을 덮으며 모니터 백라이트는 그대로다), 한도가 80%, 95%를 넘거나 많이 쓴 한도가 초기화될 때 macOS 알림을 받을 수도 있다.
+- **위젯**: 12시간제·24시간제, 상태 줄 네 칸에 보여줄 항목. CPU, 메모리, GPU, 다운로드, 업로드, 디스크 사용량, 디스크 읽기, 디스크 쓰기, 스왑, 배터리, 발열 단계, 켜진 시간 중에서 고르거나 비워 둔다. 고른 항목만 측정한다. **데모 모드**는 사진과 영상을 찍을 때 계정 이름, 사용량, 프로젝트 이름을 예시로 바꾼다.
 - **계정**: 추가, 제거, 표시, 이름 바꾸기, 로그인. 계정마다 상태와 한도, 조회에 실패한 이유가 나온다. 한 화면에 다 들어가지 않으면 8초마다 쪽을 넘긴다.
 - **캐릭터**: Claude 마스코트, 고양이, 강아지, 오리, 슬라임, 유령, 공룡, 로봇 중 하나와 Claude Code 말풍선. 말풍선을 켜면 `~/.claude/settings.json`에 훅을 넣는다. 다른 설정은 그대로 두고 옆에 백업을 만든다.
 

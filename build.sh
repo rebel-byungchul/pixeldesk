@@ -1,5 +1,5 @@
 #!/bin/bash
-# PixelDesk.app 빌드 (Xcode 없이 Command Line Tools만 필요)
+# PixelDesk.app 빌드 (Xcode 없이 Command Line Tools만 필요). ./build.sh universal: Apple 칩과 인텔 모두에서 열리는 앱
 set -euo pipefail
 cd "$(dirname "$0")"
 APP=build/PixelDesk.app
@@ -14,12 +14,20 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleName</key><string>PixelDesk</string>
 <key>CFBundleExecutable</key><string>PixelDesk</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.7</string>
+<key>CFBundleShortVersionString</key><string>1.8</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 P
-swiftc -O -wmo -enable-bare-slash-regex Sources/*.swift -o "$APP/Contents/MacOS/PixelDesk"
+archs=$(uname -m); [ "${1:-}" = universal ] && archs="arm64 x86_64"
+bins=() pids=()
+for a in $archs; do
+  swiftc -O -wmo -enable-bare-slash-regex -target "$a-apple-macos13.0" Sources/*.swift -o "build/PixelDesk-$a" & pids+=($!); bins+=("build/PixelDesk-$a")
+done
+for p in "${pids[@]}"; do wait "$p"; done
+lipo -create "${bins[@]}" -output "$APP/Contents/MacOS/PixelDesk"
+rm -f "${bins[@]}"
 codesign --force --sign - "$APP"
 echo "OK: $PWD/$APP"

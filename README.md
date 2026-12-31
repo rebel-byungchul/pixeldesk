@@ -2,16 +2,32 @@
 
 [한국어](README.ko.md)
 
-A pixel-art macOS widget that shows the time, system stats and your AI usage limits (Claude, Codex, agy, Cursor, Copilot, Grok, DeepSeek, Qwen, MiniMax, Muse), with a mascot that walks at the speed of your CPU. Made for a small desk monitor (1920x1280, 3:2), and it also runs as a small floating window.
+**Turn a spare mini monitor into a pixel-art AI dashboard for your Mac.** No extra board and no firmware: plug in any small screen and it shows the time, system stats and your AI usage limits (Claude, Codex, agy, Cursor, Copilot, Grok, DeepSeek, Qwen, MiniMax, Muse), with a mascot that walks at the speed of your CPU. No monitor? It also runs as a small floating window.
 
 ![PixelDesk](docs/demo.gif)
 
+The layout follows the shape of the monitor: 3:2, 16:9, wide bars such as 1920x480, and tall screens such as 480x1920.
+
+![Wide, 3:2 and tall monitors](docs/monitors.png)
+
 ## Requirements
-- macOS with the Command Line Tools (`xcode-select --install`). Xcode is not needed.
+- macOS 13 or later, on Apple silicon or Intel. Tested on macOS 27 with Apple silicon; on older versions and Intel it builds but has not been tried yet.
 - The official CLI of each service you want to see (the commands are listed [below](#where-the-numbers-come-from)). DeepSeek has none and needs an API key instead. Common install locations are searched (`~/.local/bin`, Homebrew, npm, nvm, bun, volta and others). For any other folder, set it in Settings > General.
 - `jq`, only for the speech bubbles. Recent macOS versions include it; otherwise `brew install jq`.
 
 ## Install
+### Download
+1. Get [PixelDesk.zip](https://github.com/rebel-byungchul/pixeldesk/releases/latest/download/PixelDesk.zip), unzip it and move PixelDesk to the Applications folder.
+2. The app is not notarized by Apple, so macOS blocks it the first time. Open it once, then choose **Open Anyway** in System Settings > Privacy & Security. Or run:
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/PixelDesk.app
+   ```
+3. Turn on **Open at login** in Settings > General if you want it to start by itself.
+
+The file is built and tested by [GitHub Actions](.github/workflows/release.yml) from the source here. To update, quit PixelDesk and replace the app.
+
+### Or build it yourself
+This needs only the Command Line Tools (`xcode-select --install`), not Xcode.
 ```sh
 git clone https://github.com/rebel-byungchul/pixeldesk.git
 cd pixeldesk
@@ -22,7 +38,7 @@ This builds the app, puts it in `~/Applications` and starts it now and at every 
 To uninstall, turn off the speech bubbles in Settings, then:
 ```sh
 launchctl bootout gui/$(id -u)/local.pixeldesk
-rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
+rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app # or /Applications/PixelDesk.app
 ```
 Accounts you added keep their logins until you remove them in Settings.
 
@@ -31,8 +47,8 @@ Right-click the widget and choose **Settings…**, or open the app again while i
 
 ![Settings](docs/settings.png)
 
-- **General**: open at login, and where to show the widget: any connected monitor, or a small window you can drag. The picture is scaled in whole steps so all pixels stay the same size, which can leave a border. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in. You can also dim the widget at night (it draws a dark layer; the monitor's backlight stays as it is) and get a macOS notification when a limit passes 80% or 95%, or resets after heavy use.
-- **Widget**: 12-hour or 24-hour clock, and what each of the four status positions shows: CPU, memory, GPU, download, upload, disk space, disk read, disk write, swap, battery, heat level, time since restart, or nothing. Only what you choose is measured.
+- **General**: open at login, and where to show the widget: any connected monitor, or a small window you can drag. All pixels stay the same size, and the layout grows to fill the screen. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in. You can also dim the widget at night (it draws a dark layer; the monitor's backlight stays as it is) and get a macOS notification when a limit passes 80% or 95%, or resets after heavy use.
+- **Widget**: 12-hour or 24-hour clock, and what each of the four status positions shows: CPU, memory, GPU, download, upload, disk space, disk read, disk write, swap, battery, heat level, time since restart, or nothing. Only what you choose is measured. **Demo mode** replaces account names, usage and project names with samples, for photos and videos.
 - **Accounts**: add, remove, show or hide, rename and log in. Each account shows its status, its limits and, if a check failed, why. If they do not fit on one screen, the panel turns pages every 8 seconds.
 - **Character**: Claude mascot, cat, dog, duck, slime, ghost, dinosaur or robot, and the Claude Code speech bubbles. Turning the bubbles on adds hooks to `~/.claude/settings.json`; other settings are kept and a backup is saved next to the file.
 
@@ -91,7 +107,7 @@ Copilot, Grok, DeepSeek, Qwen, MiniMax and Muse are new and were tested with sam
 The hooks store only a session ID, its state and the project folder name (not the full path), on this Mac. They never store your conversation.
 
 ## Development
-`./build.sh`, then `build/PixelDesk.app/Contents/MacOS/PixelDesk --snapshot out.png demo -demo claude:3,codex:1` draws one frame with sample data.
+`./build.sh`, then `build/PixelDesk.app/Contents/MacOS/PixelDesk --snapshot out.png demo -demo claude:3,codex:1` draws one frame with sample data. Add `-size 1920x480` to see it on another monitor. Pushing a tag such as `v1.8` builds and publishes a release.
 
 `./test.sh` runs the tests in a temporary folder, without touching your logins or settings. GitHub runs them on every push and pull request.
 

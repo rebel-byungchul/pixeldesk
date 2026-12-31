@@ -9,17 +9,18 @@ enum Palette {
 }
 
 struct SceneState {
+    var layout = Layout.normal
     var now = Date(), stats = SystemStats(), usage = Usage()
     var walker = Walker.selected, walkerX = 40.0, stride = 0.0, mood = Mood()
     var step: Int { Int(stride) }
     /// 화면 밖에 걸쳐 있으면 안으로 들어온 뒤에 잠든다.
-    var asleep: Bool { mood.kind == .sleep && status == SessionStatus() && !celebrating && (8...200).contains(walkerX) }
+    var asleep: Bool { mood.kind == .sleep && status == SessionStatus() && !celebrating && (8...Double(layout.width - 40)).contains(walkerX) }
     var status = SessionStatus()
     var accounts = AccountList()
     var items = StatItem.chosen, twelveHour = UserDefaults.standard.bool(forKey: "twelveHour")
     /// 승인 대기나 완료를 알리는 중. 화면 안에 들어온 뒤에 멈춘다.
     var wantsAttention: Bool { status.waiting + status.done > 0 }
-    var calling: Bool { wantsAttention && (8...216).contains(walkerX) }
+    var calling: Bool { wantsAttention && (8...Double(layout.width - 24)).contains(walkerX) }
     var celebrateUntil = Date.distantPast
     var celebrating: Bool { now < celebrateUntil }
     /// 깜빡이는 칸과 끝나는 시각
@@ -29,56 +30,75 @@ struct SceneState {
 
 enum Scene {
     /// 캐릭터, 말풍선, 색종이가 움직이는 줄. 이 띠만 초당 8번 그리고 나머지는 내용이 바뀔 때만 그린다.
-    static let stage = 51..<65
+    static let stage = 51..<65 // 그릴 때 쓰는 줄 번호. 화면에서의 위치는 Layout이 정한다.
 
     static func render(_ s: SceneState) -> Canvas {
         var c = base(s)
-        c.paste(walker(s))
+        c.paste(walker(s), at: s.layout.stage)
         return c
     }
 
     /// 띠를 뺀 나머지. 바뀌는 조건은 BaseKey에 모두 들어 있어야 한다.
     static func base(_ s: SceneState) -> Canvas {
-        var c = Canvas(background: Palette.bg)
-        clock(&c, s.now, twelveHour: s.twelveHour)
-        c.rect(6, 65, 228, 1, Palette.panel)
-        for x in stride(from: 14, to: 232, by: 23) { c.rect(x, 67, 3, 1, Palette.panel) }
-        system(&c, s.stats, s.items.compactMap { $0 })
+        let l = s.layout
+        var c = Canvas(background: Palette.bg, width: l.width, rows: 0..<l.height)
+        clock(&c, s.now, twelveHour: s.twelveHour, l)
+        c.rect(6, l.stage + 14, l.width - 12, 1, Palette.panel)
+        for x in stride(from: 14, to: l.width - 8, by: 23) { c.rect(x, l.stage + 16, 3, 1, Palette.panel) }
+        system(&c, s.stats, s.items.compactMap { $0 }, l)
         ai(&c, s)
         return c
     }
 
     struct BaseKey: Equatable {
         var second: Int, half: Int, stats: SystemStats, usage: Usage, accounts: AccountList, blink: [String: Date]
-        var items: [StatItem?], twelveHour: Bool
+        var items: [StatItem?], twelveHour: Bool, layout: Layout
 
         init(_ s: SceneState) {
             let t = s.now.timeIntervalSinceReferenceDate
             second = Int(t); half = s.blinking ? Int(t * 2) : 0
             stats = s.stats; usage = s.usage; accounts = s.accounts; blink = s.blink
-            items = s.items; twelveHour = s.twelveHour
+            items = s.items; twelveHour = s.twelveHour; layout = s.layout
         }
     }
 
-    private static func clock(_ c: inout Canvas, _ now: Date, twelveHour: Bool) {
+    private static func clock(_ c: inout Canvas, _ now: Date, twelveHour: Bool, _ l: Layout) {
         let d = Calendar(identifier: .gregorian).dateComponents([.month, .day, .weekday, .hour, .minute, .second], from: now)
-        // 쌍점은 1초마다 밝아졌다 흐려진다.
-        c.text(":", 69, 5, d.second! % 2 == 0 ? Palette.text : Palette.panel, scale: 5)
-        if twelveHour {
-            // 자리가 바뀌지 않도록 한 자리 시각은 앞을 비운다.
-            c.text(String(format: "%2d %02d", (d.hour! + 11) % 12 + 1, d.minute!), 9, 5, Palette.text, scale: 5)
-            c.text(d.hour! < 12 ? "AM" : "PM", 163, 6, Palette.dim, scale: 2)
-        } else {
-            c.text(String(format: "%02d %02d", d.hour!, d.minute!), 9, 5, Palette.text, scale: 5)
-        }
-        let day = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][d.weekday! - 1]
+        let k = l.clockScale, y = l.kind == .wide ? 8 : 5, blink = d.second! % 2 == 0 ? Palette.text : Palette.panel
+        // 12시간제에서 자리가 바뀌지 않도록 한 자리 시각은 앞을 비운다.
+        let hour = twelveHour ? String(format: "%2d", (d.hour! + 11) % 12 + 1) : String(format: "%02d", d.hour!), minute = String(format: "%02d", d.minute!)
+        let half = twelveHour ? d.hour! < 12 ? "AM" : "PM" : nil
+        let day = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][d.weekday! - 1], date = String(format: "%02d/%02d", d.month!, d.day!)
         let dayColor = d.weekday == 1 ? Palette.red : d.weekday == 7 ? Palette.blue : Palette.yellow
-        c.textRight(day, 231, 6, dayColor, scale: 2)
-        c.textRight(String(format: "%02d/%02d", d.month!, d.day!), 231, 25, Palette.text, scale: 2)
+        // 쌍점은 1초마다 밝아졌다 흐려진다.
+        if l.stackedClock {
+            let x = (l.width - 11 * k) / 2
+            c.text(hour, x, 8, Palette.text, scale: k)
+            c.text(minute, x, 8 + k * 8, Palette.text, scale: k)
+            for i in [-1, 1] { c.rect(l.width / 2 + i * 6 - 2, 8 + k * 7 + (k - 4) / 2, 4, 4, blink) }
+        } else {
+            let x = l.kind == .tall ? (l.width - 29 * k) / 2 : 9
+            c.text(hour, x, y, Palette.text, scale: k); c.text(":", x + 12 * k, y, blink, scale: k); c.text(minute, x + 18 * k, y, Palette.text, scale: k)
+        }
+        switch l.kind {
+        case .standard:
+            if let half { c.text(half, 163, 6, Palette.dim, scale: 2) }
+            c.textRight(day, l.width - 9, 6, dayColor, scale: 2)
+            c.textRight(date, l.width - 9, 25, Palette.text, scale: 2)
+        case .wide:
+            c.textRight(day, 189, 8, dayColor, scale: 2)
+            c.textRight(date, 189, 25, Palette.text, scale: 2)
+            if let half { c.text(half, 131, 9, Palette.dim) }
+        case .tall:
+            let y = l.clockHeight + 7
+            c.text(day, 9, y, dayColor, scale: 2)
+            c.textRight(date, l.width - 9, y, Palette.text, scale: 2)
+            if let half { c.text(half, 49, y + 7, Palette.dim) }
+        }
     }
 
     static func walker(_ s: SceneState) -> Canvas {
-        var c = Canvas(background: Palette.bg, rows: stage)
+        var c = Canvas(background: Palette.bg, width: s.layout.width, rows: stage)
         drawWalker(&c, s)
         return c
     }
@@ -122,7 +142,7 @@ enum Scene {
 
     private static func bubble(_ c: inout Canvas, _ x: Int, _ text: String, _ color: UInt32) {
         let w = Canvas.textWidth(text) + 6
-        let right = x + 20 + w <= 234, bx = right ? x + 20 : x - 4 - w
+        let right = x + 20 + w <= c.width - 6, bx = right ? x + 20 : x - 4 - w
         c.rect(bx + 1, 52, w - 2, 11, color); c.rect(bx, 53, w, 9, color)
         c.rect(right ? bx - 2 : bx + w, 58, 2, 2, color)
         c.text(text, bx + 3, 54, Palette.bg)
@@ -130,9 +150,9 @@ enum Scene {
 
     private static func confetti(_ c: inout Canvas, _ now: Date) {
         let t = now.timeIntervalSinceReferenceDate, colors = [Palette.red, Palette.yellow, Palette.green, Palette.blue, Palette.accounts[1]]
-        for i in 0..<36 {
+        for i in 0..<(c.width * 3 / 20) {
             let fall = (t * Double(5 + i % 4) + Double(i * 7)).truncatingRemainder(dividingBy: 13)
-            c.rect(8 + (i * 53) % 224, 52 + Int(fall), 1 + i % 2, 1, colors[i % colors.count])
+            c.rect(8 + (i * 53) % (c.width - 16), 52 + Int(fall), 1 + i % 2, 1, colors[i % colors.count])
         }
     }
 
@@ -149,15 +169,23 @@ enum Scene {
         return String(format: b < 99.95e6 ? "%.1fM" : "%.0fM", b / 1e6)
     }
 
-    /// 고른 항목을 같은 간격으로 놓는다.
-    private static func system(_ c: inout Canvas, _ s: SystemStats, _ items: [StatItem]) {
-        let gap = items.count > 1 ? Double(222 - items.map(\.width).reduce(0, +)) / Double(items.count - 1) : 0
-        var x = 9.0
-        for i in items {
-            let r = i.reading(s), left = Int(x.rounded())
-            c.text(r.label, left, 44, r.labelColor)
-            c.textRight(r.value, left + i.width, 44, r.color)
-            x += Double(i.width) + gap
+    /// 고른 항목을 같은 간격으로 놓는다. 가로형은 두 줄, 세로형은 한 줄에 하나씩.
+    private static func system(_ c: inout Canvas, _ s: SystemStats, _ items: [StatItem], _ l: Layout) {
+        func item(_ i: StatItem, _ x: Int, _ y: Int, _ w: Int) {
+            let r = i.reading(s)
+            c.text(r.label, x, y, r.labelColor); c.textRight(r.value, x + w, y, r.color)
+        }
+        switch l.kind {
+        case .standard:
+            let gap = items.count > 1 ? Double(l.width - 18 - items.map(\.width).reduce(0, +)) / Double(items.count - 1) : 0
+            var x = 9.0
+            for i in items { item(i, Int(x.rounded()), l.stage - 7, i.width); x += Double(i.width) + gap }
+        case .wide:
+            // 시계와 캐릭터 사이를 고르게 나눈다.
+            let gap = min(16, (l.stage - 50) / 3)
+            for (n, i) in items.enumerated() { item(i, 9 + n % 2 * 98, 36 + gap + n / 2 * (7 + gap), 82) }
+        case .tall:
+            for (n, i) in items.enumerated() { item(i, 9, l.clockHeight + 32 + n * 13, l.width - 18) }
         }
     }
 
@@ -169,18 +197,20 @@ enum Scene {
 
     /// 계정 줄 하나. Claude는 한 줄에 하나, 나머지는 좁으면 둘씩 놓는다.
     struct Row: Equatable {
-        var accounts: [Account]
-        var height: Int { accounts[0].kind == .claude ? 22 : 17 }
+        var accounts: [Account], tall = false
+        var height: Int { accounts[0].kind == .claude ? tall ? 58 : 22 : tall ? 25 : 17 }
     }
 
     /// 한 화면에 다 들어가지 않으면 여러 쪽으로 나눈다.
-    static func pages(_ accounts: [Account]) -> [[Row]] {
-        func fits(_ rows: [Row]) -> Bool { rows.map(\.height).reduce(0, +) + 2 * (rows.count + 1) <= 80 }
-        let claude = accounts.filter { $0.kind == .claude }.map { Row(accounts: [$0]) }
+    static func pages(_ accounts: [Account], _ l: Layout = .normal) -> [[Row]] {
+        let tall = l.kind == .tall, room = l.panel.h - 4
+        func fits(_ rows: [Row]) -> Bool { rows.map(\.height).reduce(0, +) + 2 * (rows.count + 1) <= room }
+        let claude = accounts.filter { $0.kind == .claude }.map { Row(accounts: [$0], tall: tall) }
         let singles = accounts.filter { $0.kind != .claude }
-        let wide = claude + singles.map { Row(accounts: [$0]) }
+        let wide = claude + singles.map { Row(accounts: [$0], tall: tall) }
         if fits(wide) { return wide.isEmpty ? [] : [wide] }
-        let paired = stride(from: 0, to: singles.count, by: 2).map { Row(accounts: Array(singles[$0..<min($0 + 2, singles.count)])) }
+        let paired = tall ? singles.map { Row(accounts: [$0], tall: true) }
+            : stride(from: 0, to: singles.count, by: 2).map { Row(accounts: Array(singles[$0..<min($0 + 2, singles.count)])) }
         var pages: [[Row]] = [[]]
         for r in claude + paired {
             if fits(pages[pages.count - 1] + [r]) { pages[pages.count - 1].append(r) } else { pages.append([r]) }
@@ -189,13 +219,14 @@ enum Scene {
     }
 
     private static func ai(_ c: inout Canvas, _ s: SceneState) {
-        let shown = s.accounts.shown, pages = pages(shown), labels = Label.make(orgs: s.usage.orgs)
-        c.frame(6, 74, 228, 84, Palette.panel)
-        c.rect(12, 74, Canvas.textWidth("AI USED") + 4, 1, Palette.bg)
-        c.text("AI USED", 14, 71, Palette.dim)
+        let shown = s.accounts.shown, l = s.layout, p = l.panel, pages = pages(shown, l), labels = Label.make(orgs: s.usage.orgs)
+        let right = p.x + p.w
+        c.frame(p.x, p.y, p.w, p.h, Palette.panel)
+        c.rect(p.x + 6, p.y, Canvas.textWidth("AI USED") + 4, 1, Palette.bg)
+        c.text("AI USED", p.x + 8, p.y - 3, Palette.dim)
         guard !pages.isEmpty else {
-            let t = "RIGHT CLICK TO ADD"
-            c.text(t, (Canvas.width - Canvas.textWidth(t)) / 2, 113, Palette.dim)
+            let t = l.kind == .tall ? ["RIGHT CLICK", "TO ADD"] : ["RIGHT CLICK TO ADD"]
+            for (i, t) in t.enumerated() { c.text(t, p.x + (p.w - Canvas.textWidth(t)) / 2, p.y + p.h / 2 - 3 + i * 11, Palette.dim) }
             return
         }
         // 8초마다 넘기고, 깜빡이는 한도가 있으면 그 쪽에 머문다.
@@ -203,21 +234,23 @@ enum Scene {
         let index = alert ?? Int(s.now.timeIntervalSinceReferenceDate / 8) % pages.count, rows = pages[index]
         if pages.count > 1 {
             let t = "\(index + 1)/\(pages.count)", w = Canvas.textWidth(t)
-            c.rect(226 - w, 74, w + 4, 1, Palette.bg)
-            c.textRight(t, 227, 71, Palette.dim)
+            c.rect(right - 8 - w, p.y, w + 4, 1, Palette.bg)
+            c.textRight(t, right - 7, p.y - 3, Palette.dim)
         }
         // 남는 세로 공간을 줄 사이에 고르게 나눈다.
-        let gap = Double(80 - rows.map(\.height).reduce(0, +)) / Double(rows.count + 1)
-        var top = 78 + gap
+        let gap = Double(p.h - 4 - rows.map(\.height).reduce(0, +)) / Double(rows.count + 1), x = p.x + 6, w = p.w - 12
+        var top = Double(p.y + 4) + gap
         for r in rows {
             for (i, a) in r.accounts.enumerated() {
-                let paired = r.accounts.count > 1
-                let name = Label.name(a, among: shown, labels, aliases: s.accounts.aliases, max: a.kind == .claude ? 7 : paired ? 6 : 16)
+                let paired = r.accounts.count > 1, column = (w - 8) / 2
+                let name = Label.name(a, among: shown, labels, aliases: s.accounts.aliases, max: a.kind == .claude && !r.tall ? 7 : paired ? 6 : 16)
                 if a.kind == .claude {
-                    let n = s.accounts.of(.claude).firstIndex(of: a) ?? 0
-                    claudeRow(&c, Int(top), a, name, Palette.accounts[n % Palette.accounts.count], s)
+                    let color = Palette.accounts[(s.accounts.of(.claude).firstIndex(of: a) ?? 0) % Palette.accounts.count]
+                    if r.tall { claudeTall(&c, x, Int(top), w, a, name, color, s) } else { claudeRow(&c, x, Int(top), w, a, name, color, s) }
+                } else if r.tall {
+                    singleTall(&c, x, Int(top), w, name, a, s)
                 } else {
-                    single(&c, i == 0 ? 12 : 124, Int(top), width: paired ? 104 : 216, name, a, s)
+                    single(&c, i == 0 ? x : x + column + 8, Int(top), width: paired ? column : w, name, a, s)
                 }
             }
             top += Double(r.height) + gap
@@ -231,17 +264,57 @@ enum Scene {
         return s.usage.failed(a.id) ? ("ERR", Palette.red) : nil
     }
 
-    private static func claudeRow(_ c: inout Canvas, _ y: Int, _ a: Account, _ name: String, _ color: UInt32, _ s: SceneState) {
+    private static func claudeRow(_ c: inout Canvas, _ x: Int, _ y: Int, _ w: Int, _ a: Account, _ name: String, _ color: UInt32, _ s: SceneState) {
         let v = s.usage.values[a.id]
-        c.sprite(Logo.claude.rows, 12, y - 1, Logo.claude.colors)
-        c.text(name, 23, y, color)
-        if let (t, color) = problem(a, s) { c.text(t, 23, y + 10, color) }
-        cell(&c, 66, y, "5H", cells: 10, v?.fiveHour, "\(a.id).5h", s)
-        cell(&c, 112, y, "WEEK", cells: 13, v?.week, "\(a.id).week", s)
+        c.sprite(Logo.claude.rows, x, y - 1, Logo.claude.colors)
+        c.text(name, x + 11, y, color)
+        if let (t, color) = problem(a, s) { c.text(t, x + 11, y + 10, color) }
+        // 넓은 화면에서는 남는 폭을 세 막대가 나눠 갖는다.
+        let more = max(0, (w - 216) / 12), five = 10 + more, week = 13 + more
+        let x2 = x + 54 + five * 4 + 6, x3 = x2 + week * 4 + 6, fable = (x + w + 2 - x3) / 4
+        cell(&c, x + 54, y, "5H", cells: five, v?.fiveHour, "\(a.id).5h", s)
+        cell(&c, x2, y, "WEEK", cells: week, v?.week, "\(a.id).week", s)
         if v?.week != nil, v?.fable == nil { return } // Fable 한도가 없는 요금제
-        // 초기화 시각이 주간 한도와 같으면 다시 쓰지 않는다.
-        let same = v?.fable?.resetsAt.flatMap { f in v?.week?.resetsAt.map { abs($0.timeIntervalSince(f)) < 3600 } } ?? false
-        cell(&c, 170, y, "FABLE", cells: 15, v?.fable, "\(a.id).fable", s, showReset: !same)
+        cell(&c, x3, y, "FABLE", cells: fable, v?.fable, "\(a.id).fable", s, showReset: !sameReset(v))
+    }
+
+    /// 초기화 시각이 주간 한도와 같으면 다시 쓰지 않는다.
+    private static func sameReset(_ v: AccountUsage?) -> Bool {
+        v?.fable?.resetsAt.flatMap { f in v?.week?.resetsAt.map { abs($0.timeIntervalSince(f)) < 3600 } } ?? false
+    }
+
+    /// 세로형: 이름 아래에 한도를 한 줄씩 쌓는다.
+    private static func claudeTall(_ c: inout Canvas, _ x: Int, _ y: Int, _ w: Int, _ a: Account, _ name: String, _ color: UInt32, _ s: SceneState) {
+        let v = s.usage.values[a.id]
+        c.sprite(Logo.claude.rows, x, y - 1, Logo.claude.colors)
+        c.text(name, x + 11, y, color)
+        if let (t, color) = problem(a, s) { c.textRight(t, x + w - 1, y, color) }
+        var limits: [(String, Limit?, String)] = [("5H", v?.fiveHour, "5h"), ("WEEK", v?.week, "week")]
+        if v?.week == nil || v?.fable != nil { limits.append(("FABLE", v?.fable, "fable")) }
+        for (i, (label, l, key)) in limits.enumerated() {
+            let r = Reading(l, "\(a.id).\(key)", s), y = y + 12 + i * 16
+            c.text(label, x, y, Palette.dim)
+            c.text(r.note, x + 38, y, Palette.dim)
+            if !r.hidden { c.textRight(r.percent, x + w - 1, y, r.textColor) }
+            bar(&c, x, y + 9, cells: (w + 1) / 4, height: 4, r.hidden ? 0 : r.value, r.color)
+        }
+    }
+
+    private static func singleTall(_ c: inout Canvas, _ x: Int, _ y: Int, _ w: Int, _ name: String, _ a: Account, _ s: SceneState) {
+        let main = s.usage.values[a.id]?.main, r = Reading(main?.limit, "\(a.id).\(main?.key ?? "week")", s, stale: a.kind.interval * 5), right = x + w - 1
+        c.sprite(a.logo.rows, x, y - 1, a.logo.colors)
+        c.text(name, x + 11, y, a.kind.tint)
+        if !r.hidden { c.textRight(r.percent, right, y, r.textColor) }
+        if main?.limit.amount == nil { bar(&c, x, y + 10, cells: (w + 1) / 4, height: 4, r.hidden ? 0 : r.value, r.color) }
+        c.text(period(main), x, y + 17, Palette.dim)
+        let (note, color) = problem(a, s) ?? (r.note, Palette.dim)
+        c.textRight(note, right, y + 17, color)
+    }
+
+    /// 보여주는 한도의 기간 이름
+    private static func period(_ m: (limit: Limit, key: String)?) -> String {
+        guard let m else { return "" }
+        return m.key == "5h" ? "5H" : !m.limit.window.isEmpty ? m.limit.window : m.limit.amount == nil ? "WEEK" : ""
     }
 
     /// 화면에 쓸 값. 초기화 시각이 지난 값은 더 이상 맞지 않으므로 숫자 대신 RESET으로 표시한다.
@@ -277,7 +350,7 @@ enum Scene {
         c.text(name, x + 11, y, a.kind.tint)
         // 기간 이름은 숫자와 닿으면 줄여 쓴다.
         let at = x + 11 + (name.count + 1) * 6, room = right - Canvas.textWidth(r.percent) - 3 - at
-        let full = l == nil ? "" : main?.key == "5h" ? "5H" : l!.window.isEmpty ? l!.amount == nil ? "WEEK" : "" : l!.window
+        let full = period(main)
         let short = ["WEEK": "WK", "MONTH": "MO"][full] ?? full
         if let t = [full, short].first(where: { Canvas.textWidth($0) <= room }) { c.text(t, at, y, Palette.dim) }
         if !r.hidden { c.textRight(r.percent, right, y, r.textColor) }

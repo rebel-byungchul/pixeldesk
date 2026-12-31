@@ -24,19 +24,14 @@ func snapshot(_ path: String, _ mode: String?) {
                               read: 3.2e6, write: 850_000, swap: 1.3e9, uptime: 273_000, heat: 1)
         let now = Date(), teams = UserDefaults.standard.object(forKey: "teams") == nil || UserDefaults.standard.bool(forKey: "teams")
         func l(_ p: Double, _ t: TimeInterval, age: TimeInterval = 0) -> Limit { Limit(percent: p, resetsAt: now + t, updatedAt: now - age) }
-        let names = ["North", "South", "West", "East", "Center"]
+        if teams { s.usage.orgs = Demo.orgs(s.accounts.all) }
         for (i, a) in s.accounts.all.enumerated() {
-            if [.claude, .codex].contains(a.kind), teams { s.usage.orgs[a.id] = "Acme-" + names[i % names.count] }
             switch (a.kind, i) {
-            case (.claude, 1): s.usage.values[a.id] = AccountUsage(fiveHour: l(100, -5), week: l(83, 200_000, age: 7200), fable: l(100, 604_700)); s.usage.failures[a.id] = 2
+            // 실패, 초기화 지남, 로그인 필요도 함께 확인한다. -ok YES면 뺀다.
+            case (.claude, 1) where !UserDefaults.standard.bool(forKey: "ok"):
+                s.usage.values[a.id] = AccountUsage(fiveHour: l(100, -5), week: l(83, 200_000, age: 7200), fable: l(100, 604_700)); s.usage.failures[a.id] = 2
             case (.claude, 3): s.usage.values[a.id] = AccountUsage(needsLogin: true)
-            case (.claude, _): s.usage.values[a.id] = AccountUsage(fiveHour: l(34, 9_990), week: l(57, 604_700), fable: l(12, 604_700))
-            case (.codex, _): s.usage.values[a.id] = AccountUsage(week: l(81, 90_000))
-            case (.agy, _): s.usage.values[a.id] = AccountUsage(week: l(8, 400_000))
-            case (.deepseek, _): s.usage.values[a.id] = AccountUsage(week: Limit(percent: 0, resetsAt: nil, updatedAt: now, amount: "$12.34"))
-            case (.cursor, _), (.copilot, _): var m = l(a.kind == .cursor ? 46 : 72, 1_100_000); m.window = "MONTH"; s.usage.values[a.id] = AccountUsage(week: m)
-            case (.minimax, _), (.muse, _): s.usage.values[a.id] = AccountUsage(fiveHour: l(64, 7_000), week: l(31, 300_000))
-            default: s.usage.values[a.id] = AccountUsage(week: l(a.kind == .grok ? 28 : 53, 250_000))
+            default: s.usage.values[a.id] = Demo.usage(a.kind, i, now)
             }
         }
     } else if mode != "empty" {
@@ -49,10 +44,17 @@ func snapshot(_ path: String, _ mode: String?) {
         }
         s.now = Date()
     }
-    let ctx = CGContext(data: nil, width: 960, height: 640, bitsPerComponent: 8, bytesPerRow: 0,
+    // -size 1920x480: 그 모니터에서 보이는 모습
+    let size = (UserDefaults.standard.string(forKey: "size") ?? "960x640").split(separator: "x").compactMap { Double($0) }
+    guard size.count == 2, size.allSatisfy({ (1...8000).contains($0) }) else { print("-size WIDTHxHEIGHT"); exit(1) }
+    let (layout, dot) = Layout.fit(size[0], size[1]), w = Double(layout.width) * dot, h = Double(layout.height) * dot
+    s.layout = layout
+    if let x = UserDefaults.standard.string(forKey: "x").flatMap(Double.init) { s.walkerX = x }
+    let ctx = CGContext(data: nil, width: Int(size[0]), height: Int(size[1]), bitsPerComponent: 8, bytesPerRow: 0,
                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     ctx.interpolationQuality = .none
-    ctx.draw(Scene.render(s).image()!, in: CGRect(x: 0, y: 0, width: 960, height: 640))
+    ctx.setFillColor(CGColor(srgbRed: 0x12 / 255, green: 0x12 / 255, blue: 0x1F / 255, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: size[0], height: size[1]))
+    ctx.draw(Scene.render(s).image()!, in: CGRect(x: ((size[0] - w) / 2).rounded(.down), y: ((size[1] - h) / 2).rounded(.down), width: w, height: h))
     let png = NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
     try! png.write(to: URL(fileURLWithPath: path))
     print("cpu \(s.stats.cpu) mem \(s.stats.mem) down \(s.stats.down) up \(s.stats.up)\n\(s.usage)")
