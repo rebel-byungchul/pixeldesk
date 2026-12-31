@@ -4,6 +4,8 @@ import Foundation
 struct Account: Hashable {
     enum Kind: String, CaseIterable {
         case claude, codex, agy, cursor, copilot, grok, deepseek, qwen, minimax, muse
+        /// 작업을 부르는 이름
+        var product: String { self == .claude ? "Claude Code" : title }
         var title: String { self == .agy ? "agy" : self == .deepseek ? "DeepSeek" : self == .minimax ? "MiniMax" : rawValue.capitalized }
 
         /// 공식 CLI의 명령 이름

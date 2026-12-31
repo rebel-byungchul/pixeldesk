@@ -22,7 +22,7 @@ struct LimitWatcher {
     }
 }
 
-/// hook.sh가 남긴 Claude Code 세션 상태를 센다.
+/// hook.sh가 남긴 Claude Code, Codex, agy의 세션 상태를 센다.
 struct SessionStatus: Equatable {
     var waiting = 0, done = 0, working = 0
     /// 기다리는 순서대로 프로젝트 폴더 이름. 모르거나 그릴 수 없는 이름은 "".
@@ -58,23 +58,23 @@ struct SessionStatus: Equatable {
         var shown: [Session] = []
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey],
                                                                   options: .skipsHiddenFiles)) ?? []
-        var found: [(at: Date, id: String, state: String, name: String)] = []
+        var found: [(at: Date, id: String, state: String, name: String, kind: Account.Kind)] = []
         for f in files {
             guard let at = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                   let text = try? String(contentsOf: f, encoding: .utf8) else { continue }
             if now.timeIntervalSince(at) > 86400 { try? FileManager.default.removeItem(at: f); continue }
-            // 첫 줄은 상태, 둘째 줄은 폴더 이름
-            let lines = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-            found.append((at, f.lastPathComponent, lines[0], lines.count > 1 ? Label.drawable(lines[1]) ?? "" : ""))
+            // 상태, 폴더 이름, 서비스가 한 줄씩
+            let lines = text.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            found.append((at, f.lastPathComponent, lines[0], lines.count > 1 ? Label.drawable(lines[1]) ?? "" : "", lines.count > 2 ? Account.Kind(rawValue: lines[2]) ?? .claude : .claude))
         }
         let ids = Set(found.map(\.id))
         seats = seats.filter { ids.contains($0.key) }
-        for (at, id, state, name) in found.sorted(by: { ($0.at, $0.id) < ($1.at, $1.id) }) {
+        for (at, id, state, name, kind) in found.sorted(by: { ($0.at, $0.id) < ($1.at, $1.id) }) {
             let age = now.timeIntervalSince(at), state = Session.State(rawValue: state)
             guard let state, state == .waiting && age < 7200 || state == .done && age < 600 && at > dismissed || state == .working && age < 1800 else { continue }
             let taken = Set(seats.values), seat = seats[id] ?? (0...taken.count).first { !taken.contains($0) }!
             seats[id] = seat
-            shown.append(Session(id: id, state: state, name: name, seat: seat))
+            shown.append(Session(id: id, state: state, name: name, kind: kind, seat: seat))
         }
         return SessionStatus(shown)
     }

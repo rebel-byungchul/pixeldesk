@@ -27,7 +27,7 @@ enum Demo {
 
     static func crew(_ states: Session.State...) -> SessionStatus {
         let names = ["WEB-APP", "SERVER", "DOCS", "MOBILE", "INFRA", "BLOG", "GAME", "TOOLS"]
-        return SessionStatus(states.enumerated().map { Session(id: "demo-\($0)", state: $1, name: names[$0 % names.count], seat: $0) })
+        return SessionStatus(states.enumerated().map { Session(id: "demo-\($0)", state: $1, name: names[$0 % names.count], kind: Hooks.kinds[$0 % 3], seat: $0) })
     }
 
     /// 켜져 있는 계정의 종류와 수, 컴퓨터 상태, 캐릭터는 그대로 쓴다. 계정이 없으면 네 개를 보여준다.

@@ -1,11 +1,38 @@
 import AppKit
 import SwiftUI
 
-/// settings.json을 고치는 일은 hooks.sh가 맡는다.
+/// 작업 상태를 알려주는 훅. 설정 파일을 고치는 일은 hooks.sh가 맡는다.
 enum Hooks {
-    static func run(_ command: String) -> Int32? {
+    static let kinds: [Account.Kind] = [.claude, .codex, .agy]
+
+    static func file(_ k: Account.Kind) -> String { k == .claude ? "~/.claude/settings.json" : k == .codex ? "~/.codex/hooks.json" : "~/.gemini/config/hooks.json" }
+
+    /// folder: 따로 로그인한 계정의 폴더. nil이면 터미널에서 쓰는 기본 폴더.
+    static func run(_ command: String, _ k: Account.Kind = .claude, folder: URL? = nil) -> Int32? {
         guard let script = Bundle.main.url(forResource: "hooks", withExtension: "sh") else { return nil }
-        return exitCode(script, [command], timeout: 10)
+        return exitCode(script, [command, k.rawValue] + (folder.map { [$0.path] } ?? []), timeout: 10)
+    }
+
+    /// 기본 폴더를 먼저 바꾸고, 되면 따로 로그인한 계정들도 똑같이 맞춘다.
+    static func apply(_ on: Bool, _ k: Account.Kind, _ accounts: [Account]) -> Int32? {
+        let r = run(on ? "install" : "remove", k)
+        guard r == 0, k.folderKey != nil else { return r }
+        for a in accounts where a.kind == k && !a.shared && FileManager.default.fileExists(atPath: a.dir.path) { _ = run(on ? "install" : "remove", k, folder: a.dir) }
+        return r
+    }
+
+    /// Codex는 사용자가 /hooks에서 승인한 훅만 실행한다. 아직 승인하지 않은 것이 있으면 true, 알 수 없으면 false.
+    static func codexNeedsReview() -> Bool {
+        let a = Account(kind: .codex, id: Account.Kind.codex.rawValue)
+        guard let tool = a.kind.tool, let r = try? RPC.ask(a, tool, ["app-server"], first: ("initialize", ["clientInfo": ["name": "pixeldesk", "version": "1.0"]]),
+                                                         then: "initialized", ["hooks/list"], params: ["cwds": [home.path]]) else { return false }
+        return needsReview(r[0])
+    }
+
+    static func needsReview(_ j: [String: Any]) -> Bool {
+        let data = (j["result"] as? [String: Any])?["data"] as? [[String: Any]] ?? []
+        return data.flatMap { $0["hooks"] as? [[String: Any]] ?? [] }
+            .contains { ($0["command"] as? String)?.contains("PixelDesk/hook.sh") == true && ["untrusted", "modified"].contains($0["trustStatus"] as? String) }
     }
 }
 
@@ -263,6 +290,7 @@ extension App {
                 let title = self.state.accounts.title(a)
                 if !ok, self.state.accounts.fresh.contains(a.id) { self.removeNow(a, discard: true) }
                 self.state.accounts.fresh.remove(a.id)
+                        self.syncHooks()
                 // 로그인한 계정은 숨겨져 있었더라도 보여준다.
                 self.state.usage.values[a.id]?.org = nil // 조직이 바뀌었을 수 있다
                 if ok { self.show(a, true) } else if self.state.accounts.all.contains(a) { self.refresh(a) }
@@ -279,22 +307,30 @@ extension App {
     // MARK: 말풍선
 
     /// done: 바꿨거나 취소했을 때 부른다.
-    func setHooks(_ on: Bool, done: @escaping () -> Void) {
-        guard on else { applyHooks(false); return done() }
-        confirm(tr("Turn on speech bubbles?", "말풍선을 켤까요?"),
-                tr("This adds hooks to ~/.claude/settings.json. Your other settings are kept, and a backup is saved next to it. Only a session ID, its state and the project folder name are stored on this Mac, never your conversation.",
-                   "~/.claude/settings.json에 훅을 추가합니다. 다른 설정은 그대로 두고, 옆에 백업을 만듭니다. 세션 ID, 상태, 프로젝트 폴더 이름만 이 Mac에 저장하고 대화 내용은 저장하지 않습니다."),
-                tr("Turn On", "켜기"), cancelled: done) { self.applyHooks(true); done() }
+    func setHooks(_ k: Account.Kind, _ on: Bool, done: @escaping () -> Void) {
+        guard on else { applyHooks(k, false); return done() }
+        let file = Hooks.file(k), extra = k != .codex ? "" : tr("\n\nCodex asks you to approve new hooks: run codex, type /hooks and approve the ones from PixelDesk.",
+                                                               "\n\nCodex는 새 훅을 직접 승인해야 실행합니다. codex를 실행해 /hooks를 입력하고 PixelDesk 훅을 승인하세요.")
+        confirm(tr("Show \(k.product) sessions?", "\(k.product) 작업을 보여줄까요?"),
+                tr("This adds hooks to \(file). Your other settings are kept, and a backup is saved next to it. Only a session ID, its state and the project folder name are stored on this Mac, never your conversation.",
+                   "\(file)에 훅을 추가합니다. 다른 설정은 그대로 두고, 옆에 백업을 만듭니다. 세션 ID, 상태, 프로젝트 폴더 이름만 이 Mac에 저장하고 대화 내용은 저장하지 않습니다.") + extra,
+                tr("Turn On", "켜기"), cancelled: done) { self.applyHooks(k, true); done() }
     }
 
-    private func applyHooks(_ on: Bool) {
-        switch Hooks.run(on ? "install" : "remove") {
+    private func applyHooks(_ k: Account.Kind, _ on: Bool) {
+        switch Hooks.apply(on, k, state.accounts.all) {
         case 0: break
         case 3: alert(tr("jq is required", "jq가 필요합니다"), "brew install jq")
         case 2: alert(tr("Settings were not changed", "설정을 바꾸지 못했습니다"),
-                      tr("Could not read or write ~/.claude/settings.json.", "~/.claude/settings.json을 읽거나 쓸 수 없습니다."))
+                      tr("Could not read or write \(Hooks.file(k)).", "\(Hooks.file(k))을 읽거나 쓸 수 없습니다."))
         default: alert(tr("Settings were not changed", "설정을 바꾸지 못했습니다"), "hooks.sh")
         }
+    }
+
+    /// 켜 둔 훅을 새 버전에 맞추고, 그 뒤에 추가한 계정에도 넣는다.
+    func syncHooks() {
+        let accounts = state.accounts.all
+        DispatchQueue.global(qos: .utility).async { for k in Hooks.kinds where Hooks.run("status", k) == 0 { _ = Hooks.apply(true, k, accounts) } }
     }
 
     // MARK: 안내 창

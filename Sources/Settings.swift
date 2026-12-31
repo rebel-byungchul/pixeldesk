@@ -9,7 +9,9 @@ final class SettingsModel: ObservableObject {
     @Published var selected: String? { didSet { if selected != oldValue { loadName(); newKey = "" } } }
     @Published private(set) var name = ""
     @Published private(set) var nameRefused = false
-    @Published private(set) var bubbles = false
+    /// 작업 상태를 보여주는 서비스와, Codex에서 아직 승인하지 않았는지
+    @Published private(set) var hooks: Set<Account.Kind> = []
+    @Published private(set) var codexReview = false
     /// 자동 실행을 등록하지 않고 앱만 켠 경우 nil
     @Published private(set) var autoStart: Bool?
     @Published private(set) var notify = Notify.on
@@ -47,7 +49,7 @@ final class SettingsModel: ObservableObject {
         loadName(); reload()
     }
 
-    func reload() { bubbles = Hooks.run("status") == 0; autoStart = AutoStart.enabled; loadNotify() }
+    func reload() { loadHooks(); autoStart = AutoStart.enabled; loadNotify() }
 
     func changed() {
         if account == nil { selected = app.state.accounts.all.first?.id }
@@ -77,7 +79,16 @@ final class SettingsModel: ObservableObject {
         nameRefused = !app.setAlias(a, text)
     }
 
-    func setBubbles(_ on: Bool) { app.setHooks(on) { [weak self] in self?.reload() } }
+    func setHooks(_ k: Account.Kind, _ on: Bool) { app.setHooks(k, on) { [weak self] in self?.reload() } }
+
+    private func loadHooks() {
+        hooks = Set(Hooks.kinds.filter { Hooks.run("status", $0) == 0 })
+        guard hooks.contains(.codex) else { codexReview = false; return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let r = Hooks.codexNeedsReview()
+            DispatchQueue.main.async { if self?.codexReview != r { self?.codexReview = r } }
+        }
+    }
     func setAutoStart(_ on: Bool) { AutoStart.set(on); autoStart = AutoStart.enabled }
 }
 
@@ -155,7 +166,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             case .general: c = NSHostingController(rootView: GeneralTab(m: model)); title = tr("General", "일반"); icon = "gearshape"; height = 600
             case .widget: c = NSHostingController(rootView: WidgetTab(m: model)); title = tr("Widget", "위젯"); icon = "menubar.dock.rectangle"; height = 520
             case .accounts: c = NSHostingController(rootView: AccountsTab(m: model)); title = tr("Accounts", "계정"); icon = "person.2"; height = 460
-            case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 405
+            case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 540
             case .about: c = NSHostingController(rootView: AboutTab()); title = tr("About", "정보"); icon = "info.circle"; height = 280
             }
             c.title = title; c.preferredContentSize = NSSize(width: width, height: height)
@@ -553,10 +564,22 @@ struct CharacterTab: View {
                 .padding(.vertical, 4)
             }
             Section {
-                Toggle(tr("Claude Code speech bubbles", "Claude Code 말풍선"), isOn: Binding(get: { m.bubbles }, set: m.setBubbles))
+                ForEach(Hooks.kinds, id: \.self) { k in
+                    Toggle(isOn: Binding(get: { m.hooks.contains(k) }, set: { m.setHooks(k, $0) })) {
+                        Text(k.product)
+                        if k == .codex, m.codexReview {
+                            Text(tr("Waiting for your approval: run codex, type /hooks and approve PixelDesk.", "승인 필요: codex를 실행해 /hooks를 입력하고 PixelDesk 훅을 승인하세요.")).foregroundStyle(.orange)
+                        } else if k == .agy {
+                            Text(tr("Working and done only. agy does not report when it waits for you.", "작업 중과 완료만 나옵니다. agy는 승인 대기를 알려주지 않습니다."))
+                        }
+                    }
+                    .disabled(k.tool == nil && !m.hooks.contains(k))
+                }
+            } header: {
+                Text(tr("Show sessions", "작업 상태 표시"))
             } footer: {
-                Text(tr("Shows when Claude Code is waiting for you or has finished. With two or more sessions, each gets its own character. Adds hooks to ~/.claude/settings.json and keeps your other settings.",
-                        "Claude Code가 답을 기다리거나 작업을 마치면 알려줍니다. 작업이 둘 이상이면 작업마다 캐릭터가 나옵니다. ~/.claude/settings.json에 훅을 추가하며 다른 설정은 그대로 둡니다."))
+                Text(tr("The character tells you when a session waits for you or has finished. With two or more sessions, each gets its own. Adds hooks to the CLI's settings file and keeps everything else in it.",
+                        "작업이 답을 기다리거나 끝나면 캐릭터가 알려줍니다. 작업이 둘 이상이면 작업마다 하나씩 나옵니다. CLI 설정 파일에 훅을 추가하며 다른 설정은 그대로 둡니다."))
                     .foregroundStyle(.secondary)
             }
         }

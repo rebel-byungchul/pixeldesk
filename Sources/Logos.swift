@@ -151,6 +151,9 @@ extension Account.Kind {
     /// 설정 창은 배경이 밝을 수 있어 흰 로고를 회색으로 그린다.
     var logoOnWindow: [Character: UInt32] { [.codex, .grok].contains(self) ? ["#": 0x8E8E93] : self == .cursor ? ["W": 0xB8B8BE, "G": 0x8E8E93, "D": 0x5C5C62] : logo.colors }
 
+    /// 작업 이름의 색
+    var sessionTint: UInt32 { self == .claude ? Palette.orange : tint }
+
     /// 위젯에 쓰는 이름 색. Claude는 계정마다 다르다.
     var tint: UInt32 {
         switch self {

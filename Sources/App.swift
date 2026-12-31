@@ -140,6 +140,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ws.addObserver(self, selector: #selector(screensSlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
         ws.addObserver(self, selector: #selector(screensWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
         place()
+        syncHooks()
         if firstRun { openSettings(.accounts) }
     }
 
@@ -296,10 +297,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func refreshStatus() {
-        let before = state.status.working
+        func working() -> Set<Account.Kind> { Set(state.status.crew.filter { $0.state == .working }.map(\.kind)) }
+        let before = working()
         state.status = sessions.read(dismissed: dismissed)
-        // Claude Code가 일을 시작하면 Claude 계정은 다시 자주 본다.
-        if before == 0, state.status.working > 0 { state.accounts.of(.claude).forEach { unchanged[$0.id] = 0 } }
+        // 일을 시작한 서비스의 계정은 다시 자주 본다.
+        for k in working().subtracting(before) { state.accounts.of(k).forEach { unchanged[$0.id] = 0 } }
     }
 
     func applicationWillTerminate(_ n: Notification) { logins.values.forEach { $0.terminate() } }

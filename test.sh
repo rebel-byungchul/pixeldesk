@@ -28,11 +28,33 @@ check "$(hook '{"hook_event_name":"PostToolUse","session_id":"s1"}')" working "t
 check "$(hook '{"hook_event_name":"Stop","session_id":"s1"}')" "done" "stop"
 check "$(hook 'garbage')" "done" "garbage is ignored"
 hook '{"hook_event_name":"Stop","session_id":"s1","cwd":"/secret/place/my app"}' >/dev/null
-check "$(cat "$D/s1")" "$(printf 'done\nmy app')" "only the folder name is stored"
+check "$(cat "$D/s1")" "$(printf 'done\nmy app\nclaude')" "only the folder name is stored"
 export CLAUDE_PROJECT_DIR=/secret/place/project; hook '{"hook_event_name":"Stop","session_id":"s1","cwd":"/tmp"}' >/dev/null; unset CLAUDE_PROJECT_DIR
-check "$(cat "$D/s1")" "$(printf 'done\nproject')" "project folder wins over the current one"
+check "$(cat "$D/s1")" "$(printf 'done\nproject\nclaude')" "project folder wins over the current one"
 hook '{"hook_event_name":"Stop","session_id":"../evil"}' >/dev/null; check "$(ls "$D/.." | grep -c evil || true)" 0 "unsafe session id"
 check "$(hook '{"hook_event_name":"SessionEnd","session_id":"s1"}')" none "session end"
+
+# Codex와 agy
+at() { local k=$1; printf '%s' "$2" | HOME="$T/home" ./hook.sh "$k" >/dev/null; tr '\n' ' ' < "$D/s1" 2>/dev/null || echo none; }
+c() { at codex "{\"hook_event_name\":\"$1\",\"session_id\":\"s1\",\"cwd\":\"/w/api\"}"; }
+check "$(c UserPromptSubmit)/$(c PermissionRequest)/$(c PostToolUse)/$(c Stop)/$(c Interrupt)" "working api codex/waiting api codex/working api codex/done api codex/none" "Codex session"
+g() { at agy "{\"hookEventName\":\"$1\",\"conversationId\":\"${2:-s1}\",\"rootConversationId\":\"s1\",\"cwd\":\"/w/web\",\"fullyIdle\":${3:-true}}"; }
+check "$(g PreInvocation)/$(g Stop s1 false)/$(g Stop)" "working web agy/working web agy/done web agy" "agy session"
+g PreInvocation s2 >/dev/null; check "$(ls "$D" | grep -c s2 || true)" 0 "agy subagents are not counted"
+check "$(echo '{}' | HOME="$T/home" ./hook.sh codex)" "" "Codex gets no output, which it would add to the conversation"
+rm -f "$D/s1"
+X="$T/home/.codex/hooks.json"; mkdir -p "$T/home/.codex"
+other() { jq -c '[.hooks.Stop[].hooks[].command | contains("PixelDesk")]' "$X"; }
+k() { local r=0; HOME="$T/home" ./hooks.sh "$@" || r=$?; echo $r; }
+echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}' > "$X"; cp "$X" "$T/before"
+check "$(k status codex)$(k install codex)$(k status codex)$(other)" '100[false,true]' "Codex: ours goes last"
+jq '.hooks.Stop += [{"hooks":[{"type":"command","command":"later"}]}]' "$X" > "$T/x" && cp "$T/x" "$X"; k install codex >/dev/null
+check "$(cmp "$T/x" "$X" && echo same)" same "Codex: installing again changes nothing, so approvals stay"
+cp "$T/before" "$X"; k install codex >/dev/null; check "$(k remove codex)$(jq -cS . "$X")" "0$(jq -cS . "$T/before")" "Codex: remove restores the file"
+A="$T/home/.gemini/config/hooks.json"; mkdir -p "$(dirname "$A")"; echo '{"mine":{"Stop":[]}}' > "$A"
+check "$(k status agy)$(k install agy)$(k status agy)$(jq -c keys "$A")$(k remove agy)$(jq -c . "$A")" '100["mine","pixeldesk"]0{"mine":{"Stop":[]}}' "agy: added next to others and removed"
+check "$(k install codex "$T/own home")$(k status codex "$T/own home")" 00 "a separate login's folder"
+check "$(k install nope)" 64 "unknown CLI"
 
 swiftc -enable-bare-slash-regex $(ls Sources/*.swift | grep -v '/main.swift$') Tests/main.swift -o "$T/pixeldesk-tests"
 CFFIXED_USER_HOME="$T/home" "$T/pixeldesk-tests" || bad=1

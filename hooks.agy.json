@@ -1,0 +1,18 @@
+{
+  "pixeldesk": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "[ -x \"$HOME/Library/Application Support/PixelDesk/hook.sh\" ] && \"$HOME/Library/Application Support/PixelDesk/hook.sh\" agy 2>/dev/null || echo '{}'",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "[ -x \"$HOME/Library/Application Support/PixelDesk/hook.sh\" ] && \"$HOME/Library/Application Support/PixelDesk/hook.sh\" agy 2>/dev/null || echo '{}'",
+        "timeout": 5
+      }
+    ]
+  }
+}

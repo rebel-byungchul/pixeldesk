@@ -1,8 +1,10 @@
-- **One character per session**: run two or more Claude Code sessions at once and each gets its own character with its project name. It paces while it works, waves when it needs you and cheers when it is done. Turn on the speech bubbles in Settings > Character to use it.
-- **Lighter**: accounts whose numbers do not change are checked less often, and network speed is measured less often while there is little traffic.
+- **Codex and agy sessions get a character too**, next to Claude Code. Turn each on in Settings > Character > Show sessions. The name's color tells the CLI: orange for Claude Code, white for Codex, blue for agy.
+- Codex runs new hooks only after you approve them: run `codex`, type `/hooks` and approve the ones from PixelDesk. Settings shows if they still wait for approval.
+- agy does not report when it waits for you, so only working and done are shown.
+- Sessions of accounts with a separate login are included.
 
 The app is not notarized by Apple. The first time, choose **Open Anyway** in System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/PixelDesk.app`.
 
 ---
 
-Claude Code 작업을 둘 이상 함께 돌리면 작업마다 캐릭터가 하나씩 나옵니다. 일하는 동안은 왔다 갔다 하고, 승인이 필요하면 손을 흔들고, 끝나면 기뻐합니다. 설정 > 캐릭터에서 말풍선을 켜면 됩니다. 숫자가 그대로인 계정은 덜 자주 조회해 더 가벼워졌습니다.
+이제 Codex와 agy 작업도 캐릭터로 나옵니다. 설정 > 캐릭터 > 작업 상태 표시에서 켜세요. Codex는 `codex`를 실행해 `/hooks`를 입력하고 PixelDesk 훅을 승인해야 합니다.

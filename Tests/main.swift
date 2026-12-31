@@ -301,6 +301,25 @@ do {
     s.pace = 5; let one = Scene.walker(s); s.pace = 9; s.stride = 1; check(one != Scene.walker(s), "they move")
 }
 
+section("Sessions of other services")
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), fm = FileManager.default
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    for (f, t) in [("a", "working\nweb\nclaude"), ("b", "waiting\napi\ncodex"), ("c", "done\ndocs\nagy"), ("d", "working\nold"), ("e", "working\nx\nnonsense")] { try? t.write(to: dir.appendingPathComponent(f), atomically: true, encoding: .utf8); usleep(3000) }
+    let crew = SessionStatus.read(dir: dir).crew
+    check(crew.map(\.kind) == [.claude, .codex, .agy, .claude, .claude] && crew.map(\.name) == ["WEB", "API", "DOCS", "OLD", "X"], "service is read, older files count as Claude")
+    try? fm.removeItem(at: dir)
+    var s = SceneState(); s.status = SessionStatus([Session(id: "1", state: .working, name: "A", kind: .codex, seat: 0), Session(id: "2", state: .working, name: "B", kind: .agy, seat: 1)])
+    let px = Set(Scene.walker(s).px); check(px.contains(0xFF00_0000 | Account.Kind.codex.tint) && px.contains(0xFF00_0000 | Account.Kind.agy.tint), "names use the service's color")
+    check(Set(Hooks.kinds.map(\.sessionTint)).count == 3, "and the colors differ")
+    func list(_ trust: String, _ command: String = "x/PixelDesk/hook.sh codex") -> [String: Any] { ["result": ["data": [["hooks": [["command": command, "trustStatus": trust]]]]]] }
+    check(Hooks.needsReview(list("untrusted")) && Hooks.needsReview(list("modified")) && !Hooks.needsReview(list("trusted")) && !Hooks.needsReview(list("untrusted", "other")) && !Hooks.needsReview([:]), "Codex approval")
+    let app = App(); apps.append(app); app.state.accounts = accounts(1, 1, 0); let codex = app.state.accounts.of(.codex)[0].id, claude = app.state.accounts.of(.claude)[0].id
+    app.unchanged = [codex: 2, claude: 2]; try? fm.createDirectory(at: SessionStatus.dir, withIntermediateDirectories: true)
+    let f = SessionStatus.dir.appendingPathComponent("t"); try? "working\nx\ncodex".write(to: f, atomically: true, encoding: .utf8); app.refreshStatus()
+    check(app.unchanged == [codex: 0, claude: 2], "only the service at work is checked often again"); try? fm.removeItem(at: f)
+}
+
 section("Even pixels")
 do {
     func fit(_ w: CGFloat, _ h: CGFloat, _ b: CGFloat) -> (Layout, CGRect) { PixelView.fit(CGSize(width: w, height: h), backing: b) }

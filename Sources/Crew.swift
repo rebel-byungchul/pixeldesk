@@ -1,9 +1,9 @@
 import Foundation
 
-/// Claude Code 작업이 둘 이상이면 작업마다 캐릭터가 하나씩 나온다. 하나 이하면 Scene.drawWalker가 한 마리를 그린다.
+/// 작업(Claude Code, Codex, agy)이 둘 이상이면 작업마다 캐릭터가 하나씩 나온다. 하나 이하면 Scene.drawWalker가 한 마리를 그린다.
 struct Session: Equatable {
     enum State: String { case waiting, done, working }
-    var id: String, state: State, name = ""
+    var id: String, state: State, name = "", kind = Account.Kind.claude
     /// 자리와 캐릭터 번호. 세션이 끝날 때까지 바뀌지 않는다.
     var seat = 0
 }
@@ -95,7 +95,7 @@ enum Crew {
             // 걸어가는 동안에는 이름이 겹치지 않게 감춘다. 승인 대기는 늦지 않게 바로 보여준다.
             let a = actor(p), x = Int(a.x) + 18
             guard a.x == p.target || p.session.state == .waiting else { continue }
-            if p.session.state == .working { c.text(p.tag, x + 1, 57, Palette.dim); continue }
+            if p.session.state == .working { c.text(p.tag, x + 1, 57, p.session.kind.sessionTint); continue }
             let color = p.session.state == .waiting ? Palette.yellow : Palette.green, w = Canvas.textWidth(p.tag) + 5
             c.rect(x + 1, 53, w - 2, 11, color); c.rect(x, 54, w, 9, color); c.rect(x - 1, 58, 1, 2, color)
             c.text(p.tag, x + 3, 55, Palette.bg)
