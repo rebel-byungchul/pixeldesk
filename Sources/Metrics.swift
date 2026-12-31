@@ -10,7 +10,7 @@ struct SystemStats: Equatable {
 
 /// 조회에 실패한 이유
 enum Failure: Error, Equatable {
-    case notRunnable, timeout, exit(Int32), format
+    case notRunnable, timeout, exit(Int32), format, noLimit
 
     var text: String {
         switch self {
@@ -18,6 +18,7 @@ enum Failure: Error, Equatable {
         case .timeout: return tr("The CLI did not answer in time", "CLI가 제때 응답하지 않음")
         case .exit(let code): return tr("The CLI failed (code \(code))", "CLI 오류 (코드 \(code))")
         case .format: return tr("No usage in the reply (server problem, or the CLI changed)", "응답에 사용량이 없음 (서버 문제이거나 CLI가 바뀜)")
+        case .noLimit: return tr("This plan reports no usage limit", "이 요금제는 사용 한도를 알려주지 않음")
         }
     }
 }
@@ -41,14 +42,17 @@ func stop(_ p: Process, after t: TimeInterval) -> DispatchWorkItem {
 
 /// 자식 프로세스를 실행해 stdout을 돌려준다.
 func runTool(_ url: URL, _ args: [String], env: [String: String]? = nil, cwd: URL? = nil, timeout: TimeInterval,
-             anyStatus: Bool = false) throws -> Data {
+             anyStatus: Bool = false, input: Data? = nil, errors: Bool = false) throws -> Data {
     let p = Process(), out = Pipe(), start = Date()
     p.executableURL = url; p.arguments = args
     if let env { p.environment = env }
     p.currentDirectoryURL = cwd ?? home
-    p.standardInput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; p.standardOutput = out
+    let feed = input.map { _ in Pipe() }
+    p.standardInput = feed ?? FileHandle.nullDevice; p.standardOutput = out
+    p.standardError = errors ? out : FileHandle.nullDevice // errors: 오류 문구도 함께 받는다
     guard (try? p.run()) != nil else { throw Failure.notRunnable }
     let limit = stop(p, after: timeout)
+    if let feed, let input { try? feed.fileHandleForWriting.write(contentsOf: input); try? feed.fileHandleForWriting.close() }
     let data = out.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit(); limit.cancel()
     if p.terminationReason == .uncaughtSignal || p.terminationStatus != 0, Date().timeIntervalSince(start) >= timeout { throw Failure.timeout }

@@ -1,5 +1,7 @@
 import AppKit
 
+setvbuf(stdout, nil, _IONBF, 0) // 중간에 멈춰도 어디까지 했는지 보인다
+
 // ./test.sh로 실행한다. 임시 홈 폴더에서만 돌고 CLI를 부르지 않는다.
 var failures = 0
 func check(_ ok: Bool, _ name: String, line: Int = #line) {
@@ -7,6 +9,8 @@ func check(_ ok: Bool, _ name: String, line: Int = #line) {
     if !ok { failures += 1 }
 }
 func section(_ s: String) { print(s) }
+/// 설정 창은 닫은 뒤에도 잠깐 앱을 찾으므로, 실제처럼 끝까지 살려 둔다.
+var apps: [App] = []
 
 let domain = ProcessInfo.processInfo.processName, defaults = UserDefaults.standard, fm = FileManager.default
 precondition(domain == "pixeldesk-tests" && home.path.contains("pixeldesk-tests"), "run ./test.sh")
@@ -96,11 +100,11 @@ do {
     check(second.env(url)["CODEX_HOME"] == second.dir.path && !second.shared, "second Codex has its own login")
     check(l.add(.claude, shared: false, taken: ["claude-2"]).id == "claude-3", "used folder names are skipped")
     var none = AccountList()
-    check(Account.Kind.allCases.allSatisfy { none.canAdd($0, shared: true) }, "every service can use the terminal login")
-    check(Account.Kind.allCases.filter { none.canAdd($0, shared: false) } == [.claude, .codex], "agy keeps only one login")
-    for k in Account.Kind.allCases {
+    check(Account.Kind.allCases.filter { !none.canAdd($0, shared: true) } == [.deepseek], "every service with a CLI can use the terminal login")
+    check(Account.Kind.allCases.filter { none.canAdd($0, shared: false) } == [.claude, .codex, .deepseek, .minimax], "the others keep only one login")
+    for k in Account.Kind.allCases where !k.usesKey {
         let a = none.add(k, shared: true), e = a.env(url)
-        check(a.shared && !none.canAdd(k, shared: true) && e["CLAUDE_CONFIG_DIR"] == nil && e["CODEX_HOME"] == nil && a.workDir == home, "\(k): one terminal login, in its usual place")
+        check(a.shared && !none.canAdd(k, shared: true) && e["CLAUDE_CONFIG_DIR"] == nil && e["CODEX_HOME"] == nil && e["MMX_CONFIG_DIR"] == nil && (k.loginInTerminal || a.workDir == home), "\(k): one terminal login, in its usual place")
     }
     let own = none.add(.claude, shared: false); check(own.env(url)["CLAUDE_CONFIG_DIR"] == own.dir.path && !own.shared, "separate Claude login")
     check(AccountList.parse(["claude/../x", "claude/..", "foo/a", "codex"], hidden: []).all.isEmpty, "unsafe ids are rejected")
@@ -153,7 +157,7 @@ do {
       *) exit 1;;
     esac
     """
-    for k in Account.Kind.allCases {
+    for k in [Account.Kind.claude, .codex, .agy] {
         tool(".local/bin/" + k.rawValue, script)
         let app = App(); app.state.accounts = AccountList()
         let a = app.add(k, shared: true)!
@@ -167,7 +171,7 @@ do {
     let count = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").count
     check(count == 3, "each service logged in exactly once")
     check(CodexReader.identity(["result": ["account": ["email": "m", "workspaceName": "Acme"]]]) == "Acme m" && CodexReader.identity([:]) == "", "Codex accounts can be compared")
-    for k in Account.Kind.allCases { tool(".local/bin/" + k.rawValue) }
+    for k in Account.Kind.allCases where !k.usesKey { tool(".local/bin/" + k.command) }
 }
 
 section("Unfinished logins and switched accounts")
@@ -369,7 +373,7 @@ do {
 section("Checks after a reset")
 do {
     let n = Date(), app = App()
-    app.claudeQueue.suspend() // 실제 조회는 하지 않고 요청만 본다
+    app.queues[.claude]!.suspend() // 실제 조회는 하지 않고 요청만 본다
     app.state.accounts = .parse(["claude/a", "claude/b"], hidden: [])
     app.state.usage.values = ["a": AccountUsage(fiveHour: limit(90, 10, from: n), week: limit(5, 9000, from: n)), "b": AccountUsage(fiveHour: limit(9, 500, from: n))]
     app.resetsChecked = n
@@ -383,11 +387,12 @@ do {
     app.refreshAfterReset(n + 510); check(app.pending.isEmpty, "waits for the network after waking")
     app.refreshAfterReset(n + 521); check(app.pending.map(\.id) == ["b"], "then catches up")
     app.pending = []; app.refreshAfterReset(n); app.refreshAfterReset(n + 1); check(app.pending.isEmpty, "clock set back")
-    app.claudeQueue.resume()
+    app.queues[.claude]!.resume()
 }
 
 section("Drawing")
 do {
+    for k in Account.Kind.allCases { check(k.logo.rows.count == 9 && k.logo.rows.allSatisfy { $0.count == 9 && $0.allSatisfy { $0 == "." || k.logo.colors[$0] != nil } }, "\(k) logo") }
     let view = PixelView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
     view.layout()
     var s = SceneState()
@@ -408,9 +413,9 @@ do {
 
 section("Settings")
 do {
-    let app = App()
+    let app = App(); apps.append(app)
     app.state.accounts = .parse(["claude/a", "codex/codex"], hidden: ["codex"]); app.state.accounts.save()
-    app.claudeQueue.suspend(); app.codexQueue.suspend()
+    app.queues[.claude]!.suspend(); app.queues[.codex]!.suspend()
     let codex = app.state.accounts.all[1], window = SettingsWindow(app) {}, m = window.model
     app.settings = window
     check(m.selected == "a" && app.contextMenu().items.count == 4, "first account is selected; the menu is short")
@@ -430,10 +435,122 @@ do {
     m.cliPath = "/x"; check(CLI.dirs().first == "/x", "CLI folder"); m.cliPath = ""; check(defaults.string(forKey: "cliPath") == nil, "CLI folder cleared")
     defaults.set("Not There", forKey: "screen"); check(Placement.names.last == "Not There" && !Placement.connected("Not There"), "unplugged monitor stays in the list")
     check(AutoStart.parse("\t\"x\" => disabled\n\t\"local.pixeldesk\" => enabled") && !AutoStart.parse("\t\"local.pixeldesk\" => disabled"), "open at login")
-    app.settings = nil; app.claudeQueue.resume(); app.codexQueue.resume()
+    app.settings = nil; app.queues[.claude]!.resume(); app.queues[.codex]!.resume()
     weak var gone: SettingsWindow?
     autoreleasepool { let w = SettingsWindow(app) {}; gone = w }
     check(gone == nil, "closing frees the window")
+}
+
+section("Other services")
+do {
+    let n = Date(timeIntervalSince1970: 1_798_700_000) // 2026-12-31
+    func j(_ s: String) -> [String: Any] { try! Services.object(Data(s.utf8)) }
+    func reason(_ f: () throws -> AccountUsage?) -> Failure? { do { _ = try f(); return nil } catch { return error as? Failure } }
+
+    let co = try? CopilotReader.parse(j(#"{"result":{"quotaSnapshots":{"chat":{"isUnlimitedEntitlement":true,"entitlementRequests":-1,"remainingPercentage":100},"premium_interactions":{"isUnlimitedEntitlement":false,"entitlementRequests":300,"usedRequests":75,"remainingPercentage":75,"resetDate":"2027-01-01T00:00:00Z"}}}}"#), now: n)
+    check(co?.week?.percent == 25 && co?.week?.window == "MONTH" && co?.week?.resetsAt != nil, "Copilot premium requests")
+    check((try? CopilotReader.parse(j(#"{"error":{"message":"Request failed: Not authenticated. Please authenticate first."}}"#)))?.needsLogin == true, "Copilot logged out")
+    check(reason { try CopilotReader.parse(j(#"{"result":{"quotaSnapshots":{"chat":{"isUnlimitedEntitlement":true,"remainingPercentage":100}}}}"#)) } == .noLimit, "Copilot without a limit")
+
+    let grok = try? GrokReader.parse(j(#"{"result":{"config":{"monthlyLimit":{"val":2000},"used":{"val":500},"billingPeriodStart":"2026-12-01T00:00:00Z","billingPeriodEnd":"2027-01-01T00:00:00Z"}}}"#), now: n)
+    check(grok?.week?.percent == 25 && grok?.week?.window == "MONTH", "Grok monthly credits")
+    let weekly = try? GrokReader.parse(j(#"{"result":{"config":{"creditUsagePercent":12.5,"currentPeriod":{"start":"2026-12-25T00:00:00Z","end":"2027-01-01T00:00:00Z"}}}}"#), now: n)
+    check(weekly?.week?.percent == 12.5 && weekly?.week?.window == "WEEK", "Grok weekly percentage")
+    check((try? GrokReader.parse(j(#"{"error":{"code":-32000,"message":"Authentication required"}}"#)))??.needsLogin == true, "Grok logged out")
+    check((try? GrokReader.parse(usage: j(#"{"status":"ok","period":"weekly","usedPercent":68.31,"resetsAt":"2027-01-03T01:56:22Z","partialFailure":null}"#)))??.week?.percent == 68.31, "Grok usage command")
+
+    let q = try? QwenReader.parse(j(#"{"individual":{"status":"active","tiers":[{"tier":"pro","windowType":"weekly","usedPct":40,"remainingPct":60,"resetAt":"2027-01-03T00:00:00.000Z"},{"tier":"pro","windowType":"monthly","usedPct":10,"remainingPct":90,"resetAt":null}]},"team":{"status":"not_subscribed"}}"#), now: n)
+    check(q?.week?.percent == 40 && q?.week?.window == "WEEK" && q?.week?.resetsAt != nil, "Qwen shows the limit used most")
+    check(reason { try QwenReader.parse(j(#"{"individual":{"status":"not_subscribed"}}"#)) } == .noLimit, "Qwen without a plan")
+
+    let mm = try? MiniMaxReader.parse(j(#"{"model_remains":[{"model_name":"general","current_interval_remaining_percent":92,"current_interval_status":1,"end_time":1798710000000,"current_weekly_remaining_percent":55,"current_weekly_status":1,"weekly_end_time":1799000000000},{"model_name":"video","current_interval_remaining_percent":0,"current_interval_status":3,"current_weekly_remaining_percent":0,"current_weekly_status":3}]}"#), now: n)
+    check(mm?.fiveHour?.percent == 8 && mm?.week?.percent == 45 && mm?.main?.key == "week", "MiniMax; models outside the plan are ignored")
+
+    let muse = try? MuseReader.read(Data(#"{"schemaVersion":1,"allowance":{"tier":"x","window":{"usedPercent":17.25,"resetsAtMs":1798710000000},"weekly":{"usedPercent":9,"resetsAtMs":0}},"reason":null}"#.utf8))
+    check(muse?.fiveHour?.percent == 17.25 && muse?.week?.resetsAt == nil && muse?.main?.key == "5h", "Muse")
+    check((try? MuseReader.read(Data("muse usage: not logged in: run `muse login` first".utf8)))?.needsLogin == true, "Muse logged out")
+
+    let bal = try? DeepSeekReader.parse(j(#"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"0.00"},{"currency":"USD","total_balance":"12.34"}]}"#), now: n)
+    check(bal?.week?.amount == "$12.34" && DeepSeekReader.money(12345.6) == "12346", "DeepSeek balance")
+    var w = LimitWatcher(); check(w.update("d.week", Limit(percent: 99, resetsAt: nil, updatedAt: n, amount: "$1")) == nil, "an amount never triggers a limit warning")
+
+    let std = CursorReader.parse("Usage • Pro Resets Jan 1\nIncluded   12.5% used\n  Auto   3% used", now: n)
+    check(std?.week?.percent == 12.5 && std?.week?.resetsAt == Date(timeIntervalSince1970: 1_798_761_600), "Cursor plan; the year turns over")
+    check(CursorReader.parse("Usage • Enterprise Resets Jan 1\nCurrent cycle     $1,234.50\nPrevious period   $9", now: n)?.week?.amount == "$1234", "Cursor company plan shows what was spent")
+    check(CursorReader.parse("Loading usage data...", now: n) == nil && CursorReader.plain(Data("\u{1B}[2K\u{1B}[1mHi\u{1B}[0m\u{1B}]0;t\u{07}!".utf8)) == "Hi!", "Cursor screen text")
+
+    var buf = Data("Content-Length: 2\r\n\r\n{}Content-Length: 5\r\n\r\n{\"".utf8)
+    check(RPC.next(&buf, true) == Data("{}".utf8) && RPC.next(&buf, true) == nil && buf.count > 20, "messages arriving in pieces")
+
+    // 실행까지: 가짜 CLI로 물음과 답을 주고받는다.
+    tool(".local/bin/copilot", """
+    n=0; while IFS= read -r l; do case "$l" in *'"id":'*) ;; esac; n=$((n+1)); [ $n = 1 ] && r() { b="$1"; printf 'Content-Length: %d\\r\\n\\r\\n%s' ${#b} "$b"; } && r '{"method":"x","id":1}' && r '{"id":1,"result":{}}' && r '{"id":2,"error":{"message":"Not authenticated"}}'; done
+    """)
+    check((try? Account(kind: .copilot, id: "copilot").usage())?.needsLogin == true, "Copilot conversation")
+    tool(".local/bin/grok", "exit 0")
+    check(reason { try Account(kind: .grok, id: "grok").usage() } != nil, "a CLI that quits at once is only an error")
+
+    tool(".local/bin/cursor-agent", #"""
+    [ "$1" = status ] && { echo '{"isAuthenticated":true,"userInfo":{"teamName":"Acme"}}'; exit; }
+    [ -t 0 ] || exit 1
+    stty -echo -icanon; echo "Workspace Trust Required"; echo "[a] Trust this workspace"
+    k=$(dd bs=1 count=1 2>/dev/null); [ "$k" = a ] || exit 1
+    echo "Cursor Agent"; t=$(dd bs=1 count=6 2>/dev/null); [ "$t" = /usage ] || exit 1
+    [ -e "$HOME/no-menu" ] || echo "/usage Show plan and on-demand usage"
+    dd bs=1 count=1 2>/dev/null >/dev/null; touch "$HOME/entered"; echo "Usage Pro Resets Jan 1"; echo "Included 34% used"; sleep 20
+    """#)
+    let cu = Account(kind: .cursor, id: "cursor"), entered = home.appendingPathComponent("entered").path
+    let got = try? cu.usage(); check(got?.week?.percent == 34 && got?.org == "Acme", "Cursor screen is opened and read")
+    try? fm.removeItem(atPath: entered); fm.createFile(atPath: home.appendingPathComponent("no-menu").path, contents: nil)
+    check(reason { try cu.usage() } != nil && !fm.fileExists(atPath: entered), "Enter is never pressed without the menu")
+}
+
+section("API key")
+do {
+    func wait(_ done: () -> Bool) { let end = Date() + 8; while !done(), Date() < end { RunLoop.main.run(until: Date() + 0.05) } }
+    let store = home.appendingPathComponent("keychain").path
+    tool("fake/security", """
+    case "$1" in -i) read -r l; echo "${l##* }" > "\(store)";; find-generic-password) cat "\(store)";; delete-generic-password) rm "\(store)";; esac
+    """)
+    tool("fake/curl", """
+    echo "$*" >> "\(home.path)/curl-args"; case "$(cat)" in *good-key-1*) echo '{"balance_infos":[{"currency":"USD","total_balance":"5.00"}]}'; printf 200;; *) echo '{}'; printf 401;; esac
+    """)
+    Secret.tool = home.appendingPathComponent("fake/security"); DeepSeekReader.curl = home.appendingPathComponent("fake/curl")
+    let app = App(); app.state.accounts = AccountList()
+    let a = app.connect(.deepseek, key: " good-key-1\n")
+    wait { app.state.usage.values[a.id] != nil }
+    check(app.state.usage.values[a.id]?.week?.amount == "$5.00" && AccountList.load().all == [a], "a working key is saved")
+    check((try? String(contentsOfFile: home.path + "/curl-args", encoding: .utf8))?.contains("good-key") == false, "the key never appears on the command line")
+    check(!DeepSeekReader.plausible("x\"\nurl=evil") && Secret.save("a b", "x") == false, "odd keys are refused")
+    app.removeNow(a); wait { !fm.fileExists(atPath: store) }
+    check(!fm.fileExists(atPath: store), "removing deletes the key")
+}
+
+section("Login in a Terminal window")
+do {
+    func wait(_ done: () -> Bool) { let end = Date() + 8; while !done(), Date() < end { RunLoop.main.run(until: Date() + 0.05) } }
+    tool("fake/open", "exec /bin/bash \"$3\" >/dev/null 2>&1"); Account.opener = home.appendingPathComponent("fake/open").path
+    tool(".local/bin/mmx", """
+    f="${MMX_CONFIG_DIR:-$HOME}/mmx-on"
+    case "$*" in "auth login"*) touch "$f";; "auth status"*) [ -f "$f" ] || exit 3;; "auth logout") rm "$f";; *) echo '{"model_remains":[{"current_interval_remaining_percent":90}]}';; esac
+    """)
+    let app = App(); app.state.accounts = AccountList()
+    let a = app.add(.minimax, shared: false)!
+    wait { app.state.usage.values[a.id] != nil }
+    check(app.state.usage.values[a.id]?.fiveHour?.percent == 10 && fm.fileExists(atPath: a.dir.path + "/mmx-on") && !fm.fileExists(atPath: home.path + "/mmx-on"), "separate login in its own folder")
+    check(((try? fm.contentsOfDirectory(atPath: supportDir.path + "/login")) ?? []).isEmpty, "the script is cleaned up")
+    app.removeNow(a)
+}
+
+section("How often to check")
+do {
+    let app = App(), n = Date(); app.queues.values.forEach { $0.suspend() }
+    app.state.accounts = .parse(["claude/a", "cursor/cursor"], hidden: [])
+    app.refreshDue(n); check(app.pending.count == 2, "everything at first")
+    app.pending = []; app.state.usage.values = ["a": AccountUsage(), "cursor": AccountUsage()]
+    app.refreshDue(n + 180); check(app.pending.map(\.id) == ["a"], "monthly services less often")
+    app.pending = []; app.state.usage.failures["cursor"] = 1; app.refreshDue(n + 200); check(app.pending.map(\.id).contains("cursor"), "a failure is retried soon")
+    app.queues.values.forEach { $0.resume() }
 }
 
 section("Pausing")

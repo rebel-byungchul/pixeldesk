@@ -2,13 +2,13 @@
 
 [English](README.md)
 
-시계, 시스템 상태, AI 사용 한도(Claude, Codex, agy)를 보여주는 macOS용 픽셀 위젯. 캐릭터가 CPU 사용률에 맞춰 걸어 다닌다. 작은 보조 모니터(1920x1280, 3:2)에 맞춰 만들었고, 작은 창으로도 쓸 수 있다.
+시계, 시스템 상태, AI 사용 한도(Claude, Codex, agy, Cursor, Copilot, Grok, DeepSeek, Qwen, MiniMax, Muse)를 보여주는 macOS용 픽셀 위젯. 캐릭터가 CPU 사용률에 맞춰 걸어 다닌다. 작은 보조 모니터(1920x1280, 3:2)에 맞춰 만들었고, 작은 창으로도 쓸 수 있다.
 
-![예시 화면](docs/demo.png)
+![PixelDesk](docs/demo.gif)
 
 ## 준비물
 - macOS와 Command Line Tools(`xcode-select --install`). Xcode는 필요 없다.
-- 보고 싶은 서비스의 공식 CLI: `claude`, `codex`, `agy`. 흔한 설치 위치(`~/.local/bin`, Homebrew, npm, nvm, bun, volta 등)는 알아서 찾는다. 다른 폴더라면 설정 > 일반에 입력한다.
+- 보고 싶은 서비스의 공식 CLI(명령은 [아래](#숫자의-출처) 참고). DeepSeek는 CLI가 없어 API 키가 필요하다. 흔한 설치 위치(`~/.local/bin`, Homebrew, npm, nvm, bun, volta 등)는 알아서 찾는다. 다른 폴더라면 설정 > 일반에 입력한다.
 - `jq`: 말풍선을 쓸 때만 필요하다. 최신 macOS에는 들어 있고, 없으면 `brew install jq`
 
 ## 설치
@@ -41,10 +41,12 @@ rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
 앱은 시스템 언어가 한국어면 한국어, 아니면 영어로 나온다.
 
 ### 계정
-- 설정 > 계정에서 **+**를 누르고 서비스를 고른 뒤, 두 가지 방식 중 하나를 고른다. 모든 서비스가 같은 방식을 쓴다.
+- 설정 > 계정에서 **+**를 누르고 서비스를 고른 뒤, 두 가지 방식 중 하나를 고른다. CLI가 있는 서비스는 모두 같은 방식을 쓴다.
   - **터미널에서 쓰는 계정**: 명령에 이미 로그인된 계정을 그대로 보여준다. 따로 로그인하지 않아도 되고, 서비스마다 하나다.
-  - **다른 계정으로 로그인**: PixelDesk에만 보관하는 로그인이다. 터미널 계정은 바뀌지 않고 원하는 만큼 추가할 수 있다. agy는 로그인을 하나만 저장할 수 있어 지원하지 않는다.
-- 팀 계정은 조직 이름, 개인 계정은 `CLAUDE`, `CODEX`, `AGY`로 표시한다. 조직 이름이 모두 같은 말로 시작하면 그 부분은 뺀다(`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). 설정의 **이름**에서 짧은 이름을 직접 정할 수도 있다(영문, 숫자).
+  - **다른 계정으로 로그인**: PixelDesk에만 보관하는 로그인이다. 터미널 계정은 바뀌지 않고 원하는 만큼 추가할 수 있다. Claude, Codex, MiniMax만 되고, 나머지는 로그인을 하나만 저장할 수 있다.
+- DeepSeek는 CLI가 없어 API 키를 넣는다. 키는 macOS 키체인에 저장하고 `api.deepseek.com`에만 보낸다.
+- agy 다음에 나오는 서비스는 코드를 보여주거나 질문을 하는 경우가 있어 터미널 창에서 로그인한다.
+- 팀 계정은 조직 이름, 나머지는 `CLAUDE`, `CODEX` 같은 서비스 이름으로 표시한다. 조직 이름이 모두 같은 말로 시작하면 그 부분은 뺀다(`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). 설정의 **이름**에서 짧은 이름을 직접 정할 수도 있다(영문, 숫자).
 
 ### 화면 읽기
 | 표시 | 뜻 |
@@ -55,18 +57,29 @@ rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
 | 깜빡이는 한도 | 방금 80% 또는 95%를 넘음 |
 | 색종이 | 절반 넘게 쓴 한도가 초기화됨 |
 | `LOGIN` / `NO CLI` / `ERR` | 설정에서 로그인 필요 / CLI를 찾지 못함 / 조회 실패 |
-| 흐린 값 / `RESET` | 15분 넘게 갱신되지 않음 / 초기화 시각이 지남 |
+| `5H` / `WEEK` / `MONTH`(`MO`) | 한도의 기간. 한도가 여럿이면 가장 많이 쓴 것을 보여주고, 나머지는 설정에 나온다. |
+| `$12.34` | DeepSeek는 잔액, Cursor 회사 요금제는 한도를 알려주지 않아 이번 달에 쓴 금액 |
+| 흐린 값 / `RESET` | 여러 번 연속으로 갱신되지 않음(Claude는 15분) / 초기화 시각이 지남 |
 
 캐릭터는 CPU가 한가하면 졸고, 80%를 넘으면 뛴다.
 
 ## 숫자의 출처
-3분마다 조회하며 토큰을 소비하지 않는다. 위젯이 숨거나 화면이 꺼진 동안은 모두 멈춘다. 앱은 로그인 토큰을 직접 읽지 않고 공식 CLI만 실행한다.
+조회는 토큰을 소비하지 않고, 위젯이 숨거나 화면이 꺼진 동안은 모두 멈춘다. 앱은 로그인 토큰을 직접 읽지 않고 공식 CLI만 실행한다. 직접 입력하는 DeepSeek API 키만 예외다.
 
-| 서비스 | 출처 |
-|---|---|
-| Claude | `claude -p /usage` |
-| Codex | `codex app-server`의 `account/rateLimits/read` (주간 한도, 없으면 가장 긴 한도) |
-| agy | `agy usage --json` |
+| 서비스 | 출처 | 간격 |
+|---|---|---|
+| Claude | `claude -p /usage` | 3분 |
+| Codex | `codex app-server`의 `account/rateLimits/read` (주간 한도, 없으면 가장 긴 한도) | 3분 |
+| agy | `agy usage --json` | 3분 |
+| Grok | `grok agent stdio`의 `x.ai/billing`, 또는 `grok usage --json` | 6분 |
+| Qwen | `qwencloud subscription tokenplan status` | 6분 |
+| MiniMax | `mmx quota show` | 6분 |
+| Muse | `muse usage --json` | 6분 |
+| Copilot | `copilot --headless`의 `account.getQuota` | 15분 |
+| DeepSeek | `GET api.deepseek.com/user/balance` | 15분 |
+| Cursor | 뒤에서 여는 `cursor-agent`의 `/usage` 화면 | 30분 |
+
+Copilot, Grok, DeepSeek, Qwen, MiniMax, Muse는 새로 넣은 것으로, 유료 계정이 아니라 예시 응답으로 시험했다. `ERR`가 나오면 [이슈](https://github.com/rebel-byungchul/pixeldesk/issues)로 알려 주면 된다.
 
 훅은 세션 ID, 상태, 프로젝트 폴더 이름(전체 경로 제외)만 이 Mac에 저장하고 대화 내용은 저장하지 않는다.
 
@@ -76,4 +89,4 @@ rm -r ~/Library/LaunchAgents/local.pixeldesk.plist ~/Applications/PixelDesk.app
 `./test.sh`는 임시 폴더에서 테스트를 돌리며, 로그인이나 설정을 건드리지 않는다. GitHub에서도 푸시와 풀 리퀘스트마다 자동으로 돌린다.
 
 ## 라이선스
-[MIT](LICENSE). Anthropic, OpenAI, Google과 관계없는 비공식 프로젝트이며, 각 이름과 로고의 권리는 해당 회사에 있다.
+[MIT](LICENSE). 표시하는 서비스들과 관계없는 비공식 프로젝트이며, 각 이름과 로고의 권리는 해당 회사에 있다.

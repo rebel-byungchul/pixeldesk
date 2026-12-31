@@ -6,7 +6,7 @@ import SwiftUI
 /// 설정 창이 보여주는 상태. 값은 App이 갖고 있고, 바뀌면 changed()로 다시 그린다.
 final class SettingsModel: ObservableObject {
     unowned let app: App
-    @Published var selected: String? { didSet { if selected != oldValue { loadName() } } }
+    @Published var selected: String? { didSet { if selected != oldValue { loadName(); newKey = "" } } }
     @Published private(set) var name = ""
     @Published private(set) var nameRefused = false
     @Published private(set) var bubbles = false
@@ -36,6 +36,7 @@ final class SettingsModel: ObservableObject {
     @Published var adding = false
     @Published var newKind = Account.Kind.claude
     @Published var newShared = false
+    @Published var newKey = ""
     @Published var cliPath = UserDefaults.standard.string(forKey: "cliPath") ?? "" {
         didSet { UserDefaults.standard.set(cliPath.isEmpty ? nil : cliPath, forKey: "cliPath") }
     }
@@ -59,11 +60,12 @@ final class SettingsModel: ObservableObject {
     func startAdding() { choose(newKind); adding = true }
 
     /// 터미널 계정을 아직 넣지 않았으면 로그인이 필요 없는 그쪽을 먼저 권한다.
-    func choose(_ k: Account.Kind) { newKind = k; newShared = app.state.accounts.canAdd(k, shared: true) }
+    func choose(_ k: Account.Kind) { newKind = k; newKey = ""; newShared = app.state.accounts.canAdd(k, shared: true) }
 
     func finishAdding() {
         adding = false
-        if let a = app.add(newKind, shared: newShared) { selected = a.id }
+        if newKind.usesKey { selected = app.connect(newKind, key: newKey).id; newKey = "" }
+        else if let a = app.add(newKind, shared: newShared) { selected = a.id }
     }
 
     private func loadName() { name = selected.flatMap { app.state.accounts.aliases[$0] } ?? ""; nameRefused = false }
@@ -242,8 +244,8 @@ struct GeneralTab: View {
             Section {
                 TextField(tr("CLI folder", "CLI 폴더"), text: $m.cliPath, prompt: Text(tr("Found automatically", "자동으로 찾기")))
             } footer: {
-                Text(tr("Only needed if claude, codex or agy is installed in an unusual folder.",
-                        "claude, codex, agy를 흔하지 않은 폴더에 설치했을 때만 입력하세요."))
+                Text(tr("Only needed if a CLI (claude, codex and so on) is installed in an unusual folder.",
+                        "claude, codex 같은 CLI를 흔하지 않은 폴더에 설치했을 때만 입력하세요."))
                     .foregroundStyle(.secondary)
             }
         }
@@ -321,45 +323,57 @@ struct AccountsTab: View {
     }
 }
 
-/// 서비스와 로그인 방식을 고른다. 세 서비스가 같은 순서를 따르고, 안 되는 것은 이유를 보여준다.
+/// 서비스와 로그인 방식을 고른다. 모든 서비스가 같은 순서를 따르고, 안 되는 것은 이유를 보여준다.
 struct AddAccount: View {
     @ObservedObject var m: SettingsModel
 
     var body: some View {
-        let k = m.newKind, list = m.app.state.accounts, found = CLI.find(k.rawValue) != nil
+        let k = m.newKind, list = m.app.state.accounts, found = k.tool != nil
         VStack(alignment: .leading, spacing: 14) {
             Text(tr("Add Account", "계정 추가")).font(.headline)
-            HStack(spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 10) {
                 ForEach(Account.Kind.allCases, id: \.self) { s in
                     Button { m.choose(s) } label: {
                         VStack(spacing: 8) {
-                            PixelArt(rows: s.logo.rows, colors: s == .codex ? ["#": 0x8E8E93] : s.logo.colors, dot: 3).frame(height: 32)
+                            PixelArt(rows: s.logo.rows, colors: s.logoOnWindow, dot: 3).frame(height: 32)
                             Text(s.title).fontWeight(s == k ? .semibold : .regular)
                         }
+                        .opacity(s.tool == nil && s != k ? 0.4 : 1) // 설치되지 않은 CLI
                         .frame(maxWidth: .infinity).padding(.vertical, 10).modifier(Card(on: s == k))
                     }
                     .buttonStyle(.plain).accessibilityAddTraits(s == k ? .isSelected : [])
                 }
             }
+            if k.usesKey { key(k) } else {
             option(true, tr("Use my terminal account", "터미널에서 쓰는 계정"),
-                   list.canAdd(k, shared: true) ? tr("Shows the account the \(k.rawValue) command is logged in to.", "\(k.rawValue) 명령에 로그인된 계정을 그대로 보여줍니다.")
+                   list.canAdd(k, shared: true) ? tr("Shows the account the \(k.command) command is logged in to.", "\(k.command) 명령에 로그인된 계정을 그대로 보여줍니다.")
                        : tr("Already added.", "이미 추가했습니다."))
             option(false, tr("Log in to another account", "다른 계정으로 로그인"),
                    list.canAdd(k, shared: false) ? tr("Kept only in PixelDesk. Your terminal account does not change.", "PixelDesk에만 보관합니다. 터미널 계정은 바뀌지 않습니다.")
-                       : tr("Not available: \(k.rawValue) can keep only one login.", "지원하지 않음: \(k.rawValue)는 로그인을 하나만 저장할 수 있습니다."))
+                       : tr("Not available: \(k.command) can keep only one login.", "지원하지 않음: \(k.command)는 로그인을 하나만 저장할 수 있습니다."))
+            }
             if !found {
-                Text(tr("The \(k.rawValue) command was not found. Install the official CLI first, or enter its folder under General > CLI folder.",
-                        "\(k.rawValue) 명령을 찾지 못했습니다. 공식 CLI를 먼저 설치하거나 일반 > CLI 폴더에 설치한 폴더를 입력하세요."))
+                Text(tr("The \(k.command) command was not found. Install the official CLI first, or enter its folder under General > CLI folder.",
+                        "\(k.command) 명령을 찾지 못했습니다. 공식 CLI를 먼저 설치하거나 일반 > CLI 폴더에 설치한 폴더를 입력하세요."))
                     .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
                 Button(tr("Cancel", "취소")) { m.adding = false }.keyboardShortcut(.cancelAction)
-                Button(m.newShared ? tr("Add", "추가") : tr("Log In…", "로그인…")) { m.finishAdding() }
-                    .keyboardShortcut(.defaultAction).disabled(!found || !list.canAdd(k, shared: m.newShared))
+                Button(m.newShared || k.usesKey ? tr("Add", "추가") : tr("Log In…", "로그인…")) { m.finishAdding() }
+                    .keyboardShortcut(.defaultAction).disabled(!found || !list.canAdd(k, shared: m.newShared) || k.usesKey && m.newKey.isEmpty)
             }
         }
-        .padding(20).frame(width: 440)
+        .padding(20).frame(width: 540)
+    }
+
+    private func key(_ k: Account.Kind) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SecureField(tr("API key", "API 키"), text: $m.newKey, prompt: Text("sk-…")).textFieldStyle(.roundedBorder)
+            Text(tr("\(k.title) has no CLI, so PixelDesk asks its official API for your balance. The key is stored in your macOS Keychain and sent only to api.deepseek.com.",
+                    "\(k.title)은(는) CLI가 없어 공식 API로 잔액을 조회합니다. 키는 macOS 키체인에 저장하고 api.deepseek.com에만 보냅니다."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func option(_ shared: Bool, _ title: String, _ text: String) -> some View {
@@ -394,16 +408,22 @@ struct AccountRow: View {
     var body: some View {
         let status = app.status(a)
         HStack(spacing: 9) {
-            PixelArt(rows: a.logo.rows, colors: a.kind == .codex ? ["#": 0x8E8E93] : a.logo.colors, dot: 2)
+            PixelArt(rows: a.logo.rows, colors: a.kind.logoOnWindow, dot: 2)
             VStack(alignment: .leading, spacing: 1) {
                 Text(app.state.accounts.title(a)).lineLimit(1)
-                Text((app.state.usage.orgs[a.id] ?? tr("Personal", "개인 계정")) + (a.shared ? tr(" · Terminal", " · 터미널") : ""))
+                Text(caption)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
             Circle().fill(status.color).frame(width: 8, height: 8).accessibilityLabel(status.text)
         }
         .padding(.vertical, 3)
+    }
+
+    /// 팀인지 알려주지 않는 서비스를 개인 계정이라고 쓰지 않는다.
+    private var caption: String {
+        let org = app.state.usage.orgs[a.id] ?? (a.kind.knowsOrg ? tr("Personal", "개인 계정") : nil)
+        return [org, a.shared ? tr("Terminal", "터미널") : a.kind.usesKey ? tr("API key", "API 키") : org == nil ? tr("Separate login", "별도 로그인") : nil].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -431,16 +451,21 @@ struct AccountDetail: View {
                     .foregroundStyle(m.nameRefused ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
             }
             Section {
-                if app.logins[a] != nil {
+                if a.kind.usesKey {
+                    HStack {
+                        SecureField(tr("New API key", "새 API 키"), text: $m.newKey, prompt: Text("sk-…"))
+                        Button(tr("Change", "바꾸기")) { app.connect(a.kind, key: m.newKey, to: a); m.newKey = "" }.disabled(m.newKey.isEmpty)
+                    }
+                } else if app.logins[a] != nil {
                     HStack {
                         ProgressView().controlSize(.small)
-                        Text(tr("Finish the login in your browser…", "브라우저에서 로그인을 마쳐 주세요…")).foregroundStyle(.secondary)
+                        Text(a.kind.loginInTerminal ? tr("Finish the login in the Terminal window…", "터미널 창에서 로그인을 마쳐 주세요…") : tr("Finish the login in your browser…", "브라우저에서 로그인을 마쳐 주세요…")).foregroundStyle(.secondary)
                         Spacer()
                         Button(tr("Cancel", "취소")) { app.cancelLogin(a) }
                     }
                 } else {
                     LabeledContent(a.shared ? tr("Shared with your terminal", "터미널과 같은 로그인") : tr("Separate from your terminal", "터미널과 별개인 로그인")) {
-                        Button(v?.week != nil ? tr("Log In Again…", "다시 로그인…") : tr("Log In…", "로그인…")) { app.login(a) }
+                        Button(v?.limits.isEmpty == false ? tr("Log In Again…", "다시 로그인…") : tr("Log In…", "로그인…")) { app.login(a) }
                     }
                 }
             }
@@ -450,7 +475,11 @@ struct AccountDetail: View {
 
     private func usage(_ v: AccountUsage?) -> [(String, String)] {
         [(tr("5 hours", "5시간 한도"), v?.fiveHour), (tr("Week", "주간 한도"), v?.week), ("Fable", v?.fable)].compactMap { name, l in
-            l.map { (!$0.window.isEmpty && $0.window != "WEEK" ? tr("Limit (\($0.window))", "한도 (\($0.window))") : name, tr("\(Int($0.percent.rounded()))% used", "\(Int($0.percent.rounded()))% 사용")) }
+            l.map { l in
+                if let m = l.amount { return (a.kind == .deepseek ? tr("Balance", "잔액") : tr("Spent this month", "이번 달 사용액"), m) }
+                let named = l.window == "MONTH" ? tr("Month", "월간 한도") : !l.window.isEmpty && l.window != "WEEK" ? tr("Limit (\(l.window))", "한도 (\(l.window))") : name
+                return (named, tr("\(Int(l.percent.rounded()))% used", "\(Int(l.percent.rounded()))% 사용"))
+            }
         }
     }
 }
@@ -500,8 +529,8 @@ struct AboutTab: View {
             Text("PixelDesk").font(.title2.bold())
             Text(tr("Version \(version)", "버전 \(version)")).foregroundStyle(.secondary)
             Link("GitHub", destination: URL(string: "https://github.com/rebel-byungchul/pixeldesk")!)
-            Text(tr("MIT License. An unofficial project, not affiliated with Anthropic, OpenAI or Google.",
-                    "MIT 라이선스. Anthropic, OpenAI, Google과 관계없는 비공식 프로젝트입니다."))
+            Text(tr("MIT License. An unofficial project, not affiliated with the services it shows.",
+                    "MIT 라이선스. 표시하는 서비스들과 관계없는 비공식 프로젝트입니다."))
                 .font(.caption).foregroundStyle(.secondary).padding(.top, 8)
         }
         .frame(width: width).frame(maxHeight: .infinity)

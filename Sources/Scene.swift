@@ -175,7 +175,7 @@ enum Scene {
 
     /// 한 화면에 다 들어가지 않으면 여러 쪽으로 나눈다.
     static func pages(_ accounts: [Account]) -> [[Row]] {
-        func fits(_ rows: [Row]) -> Bool { rows.map(\.height).reduce(0, +) + 3 * (rows.count + 1) <= 80 }
+        func fits(_ rows: [Row]) -> Bool { rows.map(\.height).reduce(0, +) + 2 * (rows.count + 1) <= 80 }
         let claude = accounts.filter { $0.kind == .claude }.map { Row(accounts: [$0]) }
         let singles = accounts.filter { $0.kind != .claude }
         let wide = claude + singles.map { Row(accounts: [$0]) }
@@ -248,11 +248,11 @@ enum Scene {
     private struct Reading {
         var percent = "--", value = 0.0, note = "", color = Palette.dim, textColor = Palette.dim, hidden = false
 
-        init(_ limit: Limit?, _ id: String, _ s: SceneState) {
+        init(_ limit: Limit?, _ id: String, _ s: SceneState, stale age: TimeInterval = 900) {
             guard let l = limit else { return }
             if let r = l.resetsAt, r <= s.now { note = "RESET"; return }
-            let stale = s.now.timeIntervalSince(l.updatedAt) > 900
-            percent = "\(Int(l.percent.rounded()))%"; value = l.percent
+            let stale = s.now.timeIntervalSince(l.updatedAt) > age
+            percent = l.amount ?? "\(Int(l.percent.rounded()))%"; value = l.percent
             if !stale { color = level(l.percent); textColor = Palette.text }
             if let r = l.resetsAt { note = remaining(r.timeIntervalSince(s.now)) }
             if let until = s.blink[id], s.now < until {
@@ -271,14 +271,17 @@ enum Scene {
     }
 
     private static func single(_ c: inout Canvas, _ x: Int, _ y: Int, width: Int, _ name: String, _ a: Account, _ s: SceneState) {
-        let codex = a.kind == .codex, l = s.usage.values[a.id]?.week, logo = codex ? Logo.openAI : .antigravity
-        let window = l.map(\.window).flatMap { $0.isEmpty ? nil : $0 } ?? "WEEK"
-        let r = Reading(l, "\(a.id).week", s), right = x + width - 1
-        c.sprite(logo.rows, x, y - 1, logo.colors)
-        c.text(name, x + 11, y, codex ? Palette.text : Palette.blue)
-        c.text(window, x + 11 + (name.count + 1) * 6, y, Palette.dim)
+        let main = s.usage.values[a.id]?.main, l = main?.limit, right = x + width - 1
+        let r = Reading(l, "\(a.id).\(main?.key ?? "week")", s, stale: a.kind.interval * 5)
+        c.sprite(a.logo.rows, x, y - 1, a.logo.colors)
+        c.text(name, x + 11, y, a.kind.tint)
+        // 기간 이름은 숫자와 닿으면 줄여 쓴다.
+        let at = x + 11 + (name.count + 1) * 6, room = right - Canvas.textWidth(r.percent) - 3 - at
+        let full = l == nil ? "" : main?.key == "5h" ? "5H" : l!.window.isEmpty ? l!.amount == nil ? "WEEK" : "" : l!.window
+        let short = ["WEEK": "WK", "MONTH": "MO"][full] ?? full
+        if let t = [full, short].first(where: { Canvas.textWidth($0) <= room }) { c.text(t, at, y, Palette.dim) }
         if !r.hidden { c.textRight(r.percent, right, y, r.textColor) }
-        bar(&c, x, y + 10, cells: (width - 44) / 4, r.hidden ? 0 : r.value, r.color)
+        if l?.amount == nil { bar(&c, x, y + 10, cells: (width - 44) / 4, r.hidden ? 0 : r.value, r.color) }
         let (note, color) = problem(a, s) ?? (r.note, Palette.dim)
         c.textRight(note, right, y + 9, color)
     }

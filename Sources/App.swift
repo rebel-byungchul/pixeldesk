@@ -97,10 +97,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let view = PixelView(frame: .zero)
     let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
     let sampler = SystemSampler()
-    let claudeQueue = DispatchQueue(label: "claude", qos: .utility)
-    let codexQueue = DispatchQueue(label: "codex", qos: .utility)
+    /// 서비스마다 한 번에 하나씩 조회한다.
+    let queues = Dictionary(uniqueKeysWithValues: Account.Kind.allCases.map { ($0, DispatchQueue(label: $0.rawValue, qos: .utility)) })
     let statsQueue = DispatchQueue(label: "stats", qos: .utility)
-    let agyQueue = DispatchQueue(label: "agy", qos: .utility)
     var state = SceneState()
     var timer: Timer?
     var resting = false, screensAsleep = false
@@ -110,7 +109,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var resetsChecked = Date(), holdUntil = Date.distantPast
     var dismissed = Date.distantPast
     var night = Night.load(), nightPreview = Date.distantPast
-    var pending: Set<Account> = []
+    var pending: Set<Account> = [], checked: [String: Date] = [:]
     var logins: [Account: Process] = [:], expired: Set<Account> = []
     /// 마지막 조회가 실패한 이유. 메뉴에서 보여준다.
     var problems: [String: String] = [:]
@@ -208,7 +207,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 실패한 조회는 이전 값을 그대로 두고, 오래되면 화면에서 흐려진다.
     @objc func refreshUsage() { state.accounts.shown.forEach(refresh) }
 
-    func queue(_ a: Account) -> DispatchQueue { a.kind == .codex ? codexQueue : a.kind == .agy ? agyQueue : claudeQueue }
+    /// 서비스마다 정한 간격이 지난 계정만. 실패했거나 로그인이 필요하면 간격과 상관없이 다시 본다.
+    func refreshDue(_ now: Date = Date()) {
+        for a in state.accounts.shown {
+            let v = state.usage.values[a.id], fine = v != nil && v?.needsLogin == false && v?.missingCLI == false && state.usage.failures[a.id, default: 0] == 0
+            let age = checked[a.id].map { now.timeIntervalSince($0) } ?? .infinity
+            if !fine || age < 0 || age >= a.kind.interval - 10 { refresh(a) }
+        }
+    }
+
+    func queue(_ a: Account) -> DispatchQueue { queues[a.kind]! }
 
     /// 한도가 초기화되면 다음 조회를 기다리지 않고 그 계정만 다시 조회한다. 서버에 반영될 시간을 5초 준다.
     /// 초기화 시각마다 한 번만 하므로, 서버가 옛 값을 주더라도 조회가 반복되지 않는다.
@@ -228,6 +236,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func refresh(_ a: Account) {
         guard pending.insert(a).inserted else { return } // 계정이 많아 느리면 조회가 쌓이지 않게 한다
+        checked[a.id] = Date()
         let last = state.usage.values[a.id], known = last?.week != nil || last?.fiveHour != nil ? last?.org : nil
         queue(a).async {
             let result = Result { try a.usage(knownOrg: known) }
@@ -284,7 +293,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return true
         }
         if due(&nextStats, every: 2) { refreshStats() }
-        if due(&nextUsage, every: 180) { refreshUsage() }
+        if due(&nextUsage, every: 180) { refreshDue(now) }
         guard window.isVisible else { return }
         if due(&nextStatus, every: 1) { refreshStatus(); refreshAfterReset(now) }
         state.now = now

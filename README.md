@@ -2,13 +2,13 @@
 
 [한국어](README.ko.md)
 
-A pixel-art macOS widget that shows the time, system stats and your AI usage limits (Claude, Codex, agy), with a mascot that walks at the speed of your CPU. Made for a small desk monitor (1920x1280, 3:2), and it also runs as a small floating window.
+A pixel-art macOS widget that shows the time, system stats and your AI usage limits (Claude, Codex, agy, Cursor, Copilot, Grok, DeepSeek, Qwen, MiniMax, Muse), with a mascot that walks at the speed of your CPU. Made for a small desk monitor (1920x1280, 3:2), and it also runs as a small floating window.
 
-![Example](docs/demo.png)
+![PixelDesk](docs/demo.gif)
 
 ## Requirements
 - macOS with the Command Line Tools (`xcode-select --install`). Xcode is not needed.
-- The official CLI of each service you want to see: `claude`, `codex`, `agy`. Common install locations are searched (`~/.local/bin`, Homebrew, npm, nvm, bun, volta and others). For any other folder, set it in Settings > General.
+- The official CLI of each service you want to see (the commands are listed [below](#where-the-numbers-come-from)). DeepSeek has none and needs an API key instead. Common install locations are searched (`~/.local/bin`, Homebrew, npm, nvm, bun, volta and others). For any other folder, set it in Settings > General.
 - `jq`, only for the speech bubbles. Recent macOS versions include it; otherwise `brew install jq`.
 
 ## Install
@@ -41,10 +41,12 @@ Right-click the widget and choose **Settings…**, or open the app again while i
 The app is in Korean on Korean systems and in English otherwise.
 
 ### Accounts
-- Click **+** in Settings > Accounts, choose the service, then one of two ways to log in. Both work the same for every service:
+- Click **+** in Settings > Accounts, choose the service, then one of two ways to log in. Both work the same for every service with a CLI:
   - **Use my terminal account**: shows the account the command is already logged in to, with no extra login. One per service.
-  - **Log in to another account**: a login kept only in PixelDesk. Your terminal account does not change, and you can add as many as you like. Not available for agy, which can keep only one login.
-- Team accounts show the organization name and personal accounts show `CLAUDE`, `CODEX` or `AGY`. If all organization names start with the same word, it is dropped (`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). Set **Name** in Settings to use a short name of your own (English letters and numbers).
+  - **Log in to another account**: a login kept only in PixelDesk. Your terminal account does not change, and you can add as many as you like. Available for Claude, Codex and MiniMax; the others can keep only one login.
+- DeepSeek has no CLI. Enter an API key instead; it is kept in your macOS Keychain and sent only to `api.deepseek.com`.
+- For the services after agy, the login runs in a Terminal window, because some of them show a code or ask a question.
+- Team accounts show the organization name and other accounts show the service name, such as `CLAUDE` or `CODEX`. If all organization names start with the same word, it is dropped (`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). Set **Name** in Settings to use a short name of your own (English letters and numbers).
 
 ### What the screen means
 | Sign | Meaning |
@@ -55,18 +57,29 @@ The app is in Korean on Korean systems and in English otherwise.
 | Blinking limit | It just passed 80% or 95% |
 | Confetti | A limit you had used at least half of was reset |
 | `LOGIN` / `NO CLI` / `ERR` | Log in from Settings / CLI not found / the check failed |
-| Dimmed value / `RESET` | Not updated for 15 minutes / the reset time has passed |
+| `5H` / `WEEK` / `MONTH` (`MO`) | The limit's period. Services with several limits show the one used most; Settings lists the others. |
+| `$12.34` | DeepSeek: your balance. Cursor company plans: what you spent this month, because they report no limit. |
+| Dimmed value / `RESET` | Several checks in a row are missing (15 minutes for Claude) / the reset time has passed |
 
 The mascot falls asleep when the CPU is idle and runs when it is above 80%.
 
 ## Where the numbers come from
-Every 3 minutes, without using any tokens. Everything pauses while the widget is hidden or the screens are asleep. The app itself never reads your login tokens; it only runs the official CLIs.
+Nothing here uses any tokens, and everything pauses while the widget is hidden or the screens are asleep. The app itself never reads your login tokens; it only runs the official CLIs. The one exception is the DeepSeek API key you enter yourself.
 
-| Service | Source |
-|---|---|
-| Claude | `claude -p /usage` |
-| Codex | `account/rateLimits/read` from `codex app-server` (weekly limit, or the longest one) |
-| agy | `agy usage --json` |
+| Service | Source | Every |
+|---|---|---|
+| Claude | `claude -p /usage` | 3 min |
+| Codex | `account/rateLimits/read` from `codex app-server` (weekly limit, or the longest one) | 3 min |
+| agy | `agy usage --json` | 3 min |
+| Grok | `x.ai/billing` from `grok agent stdio`, or `grok usage --json` | 6 min |
+| Qwen | `qwencloud subscription tokenplan status` | 6 min |
+| MiniMax | `mmx quota show` | 6 min |
+| Muse | `muse usage --json` | 6 min |
+| Copilot | `account.getQuota` from `copilot --headless` | 15 min |
+| DeepSeek | `GET api.deepseek.com/user/balance` | 15 min |
+| Cursor | The `/usage` screen of `cursor-agent`, opened in the background | 30 min |
+
+Copilot, Grok, DeepSeek, Qwen, MiniMax and Muse are new and were tested with sample replies, not with paid accounts. If one shows `ERR`, please [open an issue](https://github.com/rebel-byungchul/pixeldesk/issues).
 
 The hooks store only a session ID, its state and the project folder name (not the full path), on this Mac. They never store your conversation.
 
@@ -76,4 +89,4 @@ The hooks store only a session ID, its state and the project folder name (not th
 `./test.sh` runs the tests in a temporary folder, without touching your logins or settings. GitHub runs them on every push and pull request.
 
 ## License
-[MIT](LICENSE). This is an unofficial project, not affiliated with Anthropic, OpenAI or Google. Their names and logos belong to them.
+[MIT](LICENSE). This is an unofficial project, not affiliated with any of the services it shows. Their names and logos belong to them.

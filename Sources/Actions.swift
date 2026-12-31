@@ -86,7 +86,7 @@ extension App {
         let v = state.usage.values[a.id]
         if logins[a] != nil { return (tr("Logging in", "로그인 중"), .yellow) }
         if state.accounts.hidden.contains(a.id) { return (tr("Hidden, not checked", "숨김, 조회하지 않음"), .gray) }
-        if v?.missingCLI == true { return (tr("The \(a.kind.rawValue) command was not found", "\(a.kind.rawValue) 명령을 찾지 못함"), .red) }
+        if v?.missingCLI == true { return (tr("The \(a.kind.command) command was not found", "\(a.kind.command) 명령을 찾지 못함"), .red) }
         if v?.needsLogin == true { return (tr("Login needed", "로그인 필요"), .yellow) }
         if let p = problems[a.id] { return (p, state.usage.failed(a.id) ? .red : .yellow) }
         return v == nil ? (tr("Checking…", "조회 중…"), .gray) : (tr("Connected", "연결됨"), .green)
@@ -120,7 +120,7 @@ extension App {
     @discardableResult
     func add(_ k: Account.Kind, shared: Bool) -> Account? {
         guard state.accounts.canAdd(k, shared: shared) else { return nil }
-        guard CLI.find(k.rawValue) != nil else { missing(k); return nil }
+        guard !k.usesKey, k.tool != nil else { missing(k); return nil }
         let a = state.accounts.add(k, shared: shared, taken: Set(AccountList.folders.map(\.lastPathComponent)))
         state.accounts.fresh.insert(a.id)
         if shared {
@@ -137,9 +137,31 @@ extension App {
         return a
     }
 
+    /// API 키로 연결한다. 확인된 키만 저장하므로, 바꾸다가 틀려도 쓰던 키는 남는다.
+    @discardableResult
+    func connect(_ k: Account.Kind, key: String, to old: Account? = nil) -> Account {
+        let a = old ?? state.accounts.add(k, shared: false), key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if old == nil { state.accounts.fresh.insert(a.id) }
+        queue(a).async {
+            let result = Result { try DeepSeekReader.balance(key) != nil }, ok = (try? result.get()) == true
+            let saved = ok && Secret.save(key, a.id)
+            DispatchQueue.main.async {
+                guard self.state.accounts.all.contains(a) else { return }
+                if saved { return self.finishLogin(a) }
+                if self.state.accounts.fresh.contains(a.id) { self.removeNow(a, discard: true) }
+                var why = ok ? tr("The key could not be saved in the Keychain.", "키를 키체인에 저장하지 못했습니다.") : tr("\(k.title) did not accept this key.", "\(k.title)이(가) 이 키를 받지 않았습니다.")
+                if case .failure(let e) = result { why = self.reason(e) }
+                self.alert(tr("Check the API key", "API 키를 확인해 주세요"), why)
+            }
+        }
+        changed()
+        return a
+    }
+
     func remove(_ a: Account) {
         let title = state.accounts.title(a)
-        let text = a.shared ? tr("Your terminal login stays as it is.", "터미널에서 쓰는 로그인은 그대로 남습니다.")
+        let text = a.kind.usesKey ? tr("This also deletes the API key from your Keychain.", "키체인에 저장한 API 키도 지웁니다.")
+            : a.shared ? tr("Your terminal login stays as it is.", "터미널에서 쓰는 로그인은 그대로 남습니다.")
             : tr("This also logs out the copy PixelDesk keeps. Your terminal login is not affected.",
                  "PixelDesk가 따로 보관한 로그인도 로그아웃합니다. 터미널에서 쓰는 로그인에는 영향이 없습니다.")
         confirm(tr("Remove \(title)?", "\(title)을(를) 제거할까요?"), text, tr("Remove", "제거"), destructive: true) { self.removeNow(a) }
@@ -149,7 +171,7 @@ extension App {
     func removeNow(_ a: Account, discard: Bool = false) {
         logins.removeValue(forKey: a)?.terminate()
         state.accounts.remove(a); state.accounts.save()
-        problems[a.id] = nil
+        problems[a.id] = nil; checked[a.id] = nil
         state.usage.values[a.id] = nil; state.usage.failures[a.id] = nil; state.usage.orgs[a.id] = nil
         saveNames()
         watcher.forget(a.id)
@@ -165,7 +187,7 @@ extension App {
 
     func login(_ a: Account) {
         let title = state.accounts.title(a)
-        if let v = state.usage.values[a.id], v.week != nil, !v.needsLogin {
+        if let v = state.usage.values[a.id], !v.limits.isEmpty, !v.needsLogin {
             let text = a.shared ? tr("Logging in again also changes the \(title) account you use in the terminal.",
                                      "다시 로그인하면 터미널에서 쓰는 \(title) 계정도 함께 바뀝니다.") : tr("Log in again?", "다시 로그인할까요?")
             confirm(tr("\(title) is already logged in", "\(title)에 이미 로그인되어 있습니다"), text, tr("Log In Again", "다시 로그인")) { self.startLogin(a) }
@@ -245,7 +267,7 @@ extension App {
     }
 
     func missing(_ k: Account.Kind) {
-        alert(tr("The \(k.rawValue) command was not found", "\(k.rawValue) 명령을 찾지 못했습니다"),
+        alert(tr("The \(k.command) command was not found", "\(k.command) 명령을 찾지 못했습니다"),
               tr("Install the official CLI first. If it is in an unusual folder, enter that folder under General > CLI folder.", "공식 CLI를 먼저 설치해 주세요. 흔하지 않은 폴더에 설치했다면 일반 > CLI 폴더에 그 폴더를 입력하세요."))
     }
 

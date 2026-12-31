@@ -47,7 +47,8 @@ enum Notify {
     /// kind: Limit을 찾는 이름(5h, week, fable)
     static func text(_ e: LimitWatcher.Event, account: String, kind: String, _ l: Limit, now: Date = Date()) -> (title: String, body: String) {
         let name = kind == "5h" ? tr("5-hour limit", "5시간 한도") : kind == "fable" ? tr("Fable limit", "Fable 한도")
-            : l.window.isEmpty || l.window == "WEEK" ? tr("weekly limit", "주간 한도") : tr("\(l.window) limit", "\(l.window) 한도")
+            : l.window.isEmpty || l.window == "WEEK" ? tr("weekly limit", "주간 한도")
+            : l.window == "MONTH" ? tr("monthly limit", "월간 한도") : tr("\(l.window) limit", "\(l.window) 한도")
         if e == .reset { return (account, tr("The \(name) was reset.", "\(name)가 초기화되었습니다.")) }
         let left = l.resetsAt.map { max(0, Int($0.timeIntervalSince(now)) / 60) }.map { m -> String in
             let (d, h) = (m / 1440, m % 1440 / 60)

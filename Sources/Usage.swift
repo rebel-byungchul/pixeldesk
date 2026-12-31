@@ -3,12 +3,19 @@ import Foundation
 struct Limit: Equatable, Codable {
     var percent: Double, resetsAt: Date?, updatedAt: Date
     var window = ""
+    /// 한도 대신 금액만 아는 경우(잔액, 이번 달에 쓴 금액)
+    var amount: String?
 }
 
-/// Codex와 agy는 한도가 하나뿐이라 week만 쓴다(기간 이름은 Limit.window).
+/// 한도가 하나뿐인 서비스는 week만 쓴다(기간 이름은 Limit.window).
 /// org: 팀 계정이면 조직 이름, 개인 계정이나 로그아웃 상태면 "", 확인하지 못했으면 nil
 struct AccountUsage: Equatable { var fiveHour: Limit?, week: Limit?, fable: Limit?, needsLogin = false, missingCLI = false, org: String?
     var limits: [Limit] { [fiveHour, week, fable].compactMap { $0 } }
+    /// 한 칸에 하나만 보여줄 때 고르는, 더 많이 쓴 한도
+    var main: (limit: Limit, key: String)? {
+        if let f = fiveHour, f.percent > week?.percent ?? -1 { return (f, "5h") }
+        return week.map { ($0, "week") }
+    }
 }
 
 /// 모두 계정 id로 찾는다.
@@ -96,6 +103,57 @@ enum ClaudeUsageText {
     }
 }
 
+/// CLI를 서버로 띄워 JSON-RPC로 묻는다.
+enum RPC {
+    /// 인사(first)를 나눈 뒤 methods를 묻고 같은 순서로 답을 돌려준다. framed: 줄바꿈 대신 Content-Length로 나누는 방식
+    static func ask(_ a: Account, _ tool: URL, _ args: [String], first: (String, [String: Any]), then: String? = nil,
+                    _ methods: [String], framed: Bool = false, timeout: TimeInterval = 20) throws -> [[String: Any]] {
+        let start = Date(), p = Process(), input = Pipe(), out = Pipe()
+        p.executableURL = tool; p.arguments = args
+        p.environment = a.env(tool); p.currentDirectoryURL = a.workDir
+        p.standardInput = input; p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { throw Failure.notRunnable }
+        let limit = stop(p, after: timeout)
+        defer { limit.cancel(); if p.isRunning { _ = stop(p, after: 0) }; p.waitUntilExit() }
+        func send(_ id: Int?, _ method: String, _ params: [String: Any]?) {
+            var m: [String: Any] = ["jsonrpc": "2.0", "method": method]
+            m["id"] = id; m["params"] = params
+            guard let d = try? JSONSerialization.data(withJSONObject: m, options: .withoutEscapingSlashes) else { return }
+            try? input.fileHandleForWriting.write(contentsOf: framed ? Data("Content-Length: \(d.count)\r\n\r\n".utf8) + d : d + [10])
+        }
+        send(1, first.0, first.1)
+        var buf = Data(), answers: [Int: [String: Any]] = [:]
+        while true {
+            let chunk = out.fileHandleForReading.availableData
+            if chunk.isEmpty { throw Date().timeIntervalSince(start) >= timeout ? Failure.timeout : .format }
+            buf.append(chunk)
+            while let message = next(&buf, framed) {
+                // method가 있으면 답이 아니라 서버가 보낸 알림이나 요청이다.
+                guard let j = try? JSONSerialization.jsonObject(with: message) as? [String: Any], j["method"] == nil, let id = j["id"] as? Int else { continue }
+                if id == 1 {
+                    if let then { send(nil, then, nil) }
+                    for (i, m) in methods.enumerated() { send(i + 2, m, [:]) }
+                } else {
+                    answers[id - 2] = j
+                    if answers.count == methods.count { return methods.indices.compactMap { answers[$0] } }
+                }
+            }
+        }
+    }
+
+    /// 다 도착한 메시지 하나를 버퍼에서 꺼낸다.
+    static func next(_ buf: inout Data, _ framed: Bool) -> Data? {
+        guard let cut = buf.range(of: Data((framed ? "\r\n\r\n" : "\n").utf8)) else { return nil }
+        let head = buf[buf.startIndex..<cut.lowerBound]
+        guard framed else { buf = Data(buf[cut.upperBound...]); return Data(head) }
+        let n = String(decoding: head, as: UTF8.self).firstMatch(of: /(?i)content-length: *(\d+)/).flatMap { Int($0.1) } ?? 0
+        guard buf.distance(from: cut.upperBound, to: buf.endIndex) >= n else { return nil }
+        let end = cut.upperBound + n, body = Data(buf[cut.upperBound..<end])
+        buf = Data(buf[end...])
+        return body
+    }
+}
+
 enum CodexReader {
     /// 토큰을 소비하지 않는다.
     static func read(_ a: Account, _ tool: URL) throws -> AccountUsage {
@@ -111,36 +169,9 @@ enum CodexReader {
         return "\(a["workspaceName"] as? String ?? "") \(mail)"
     }
 
-    /// 공식 `codex app-server`에 차례로 물어보고 같은 순서로 답을 돌려준다.
+    /// 공식 `codex app-server`에 물어본다.
     private static func ask(_ a: Account, _ tool: URL, _ methods: [String]) throws -> [[String: Any]] {
-        let start = Date(), timeout = 20.0
-        let p = Process(), input = Pipe(), out = Pipe()
-        p.executableURL = tool; p.arguments = ["app-server"]
-        p.environment = a.env(tool); p.currentDirectoryURL = a.workDir
-        p.standardInput = input; p.standardOutput = out; p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { throw Failure.notRunnable }
-        let limit = stop(p, after: timeout)
-        defer { limit.cancel(); if p.isRunning { _ = stop(p, after: 0) }; p.waitUntilExit() }
-        func send(_ s: String) { try? input.fileHandleForWriting.write(contentsOf: Data((s + "\n").utf8)) }
-        send(#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"pixeldesk","version":"1.0"}}}"#)
-        var buf = Data(), answers: [Int: [String: Any]] = [:]
-        while true {
-            let chunk = out.fileHandleForReading.availableData
-            if chunk.isEmpty { throw Date().timeIntervalSince(start) >= timeout ? Failure.timeout : .format }
-            buf.append(chunk)
-            while let nl = buf.firstIndex(of: 10) {
-                let line = buf[buf.startIndex..<nl]
-                buf = Data(buf[(nl + 1)...])
-                guard let j = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let id = j["id"] as? Int else { continue }
-                if id == 1 {
-                    send(#"{"method":"initialized"}"#)
-                    for (i, m) in methods.enumerated() { send(#"{"id":\#(i + 2),"method":"\#(m)","params":{}}"#) }
-                } else {
-                    answers[id - 2] = j
-                    if answers.count == methods.count { return methods.indices.compactMap { answers[$0] } }
-                }
-            }
-        }
+        try RPC.ask(a, tool, ["app-server"], first: ("initialize", ["clientInfo": ["name": "pixeldesk", "version": "1.0"]]), then: "initialized", methods)
     }
 
     /// 팀 워크스페이스 이름. 개인 요금제면 "", 응답이 오류면 nil.

@@ -12,7 +12,7 @@ struct LimitWatcher {
     mutating func forget(_ account: String) { last = last.filter { !$0.key.hasPrefix(account + ".") } }
 
     mutating func update(_ id: String, _ limit: Limit?) -> Event? {
-        guard let l = limit else { return nil }
+        guard let l = limit, l.amount == nil else { return nil }
         let old = last[id]
         last[id] = l
         if let old, old.percent >= 50, l.percent < old.percent,
