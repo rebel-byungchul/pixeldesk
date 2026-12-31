@@ -14,7 +14,7 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleName</key><string>PixelDesk</string>
 <key>CFBundleExecutable</key><string>PixelDesk</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.8</string>
+<key>CFBundleShortVersionString</key><string>1.9</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>

@@ -50,7 +50,7 @@ Right-click the widget and choose **Settings…**, or open the app again while i
 - **General**: open at login, and where to show the widget: any connected monitor, or a small window you can drag. All pixels stay the same size, and the layout grows to fill the screen. If the chosen monitor is unplugged the widget hides, and it returns when you plug it back in. You can also dim the widget at night (it draws a dark layer; the monitor's backlight stays as it is) and get a macOS notification when a limit passes 80% or 95%, or resets after heavy use.
 - **Widget**: 12-hour or 24-hour clock, and what each of the four status positions shows: CPU, memory, GPU, download, upload, disk space, disk read, disk write, swap, battery, heat level, time since restart, or nothing. Only what you choose is measured. **Demo mode** replaces account names, usage and project names with samples, for photos and videos.
 - **Accounts**: add, remove, show or hide, rename and log in. Each account shows its status, its limits and, if a check failed, why. If they do not fit on one screen, the panel turns pages every 8 seconds.
-- **Character**: Claude mascot, cat, dog, duck, slime, ghost, dinosaur or robot, and the Claude Code speech bubbles. Turning the bubbles on adds hooks to `~/.claude/settings.json`; other settings are kept and a backup is saved next to the file.
+- **Character**: when two or more Claude Code sessions run at once, each gets its own character with its project name: pacing while it works, waving when it needs you, cheering when it is done. Your choice comes first and the others follow. Choose from Claude mascot, cat, dog, duck, slime, ghost, dinosaur or robot, and the Claude Code speech bubbles. Turning the bubbles on adds hooks to `~/.claude/settings.json`; other settings are kept and a backup is saved next to the file.
 
 ![Characters](docs/characters.png)
 
@@ -74,7 +74,8 @@ When one account runs out, you can carry on with another. Turn it on in Settings
 ### What the screen means
 | Sign | Meaning |
 |---|---|
-| `OK?` / `DONE!` / three dots | Claude Code is waiting for you / finished (until clicked, or 10 minutes) / working. The project folder name follows, and several sessions take turns (`1/2`). |
+| `OK?` / `DONE!` / three dots | Claude Code is waiting for you / finished (until clicked, or 10 minutes) / working. The project folder name follows. |
+| `SERVER?` / `SERVER!` / dim `SERVER` | The same with two or more sessions, one character each. If there is no room for every name, those that need you come first. |
 | `SSD` / `RD` / `WR` / `SWP` | Disk space used / disk read and write per second / swap used |
 | `BAT` / `TMP` / `UP` | Battery (blue while plugged in) / heat level reported by macOS (`OK`, `WARM`, `HOT`, `MAX`), not degrees / time since restart |
 | Blinking limit | It just passed 80% or 95% |
@@ -88,6 +89,8 @@ The mascot falls asleep when the CPU is idle and runs when it is above 80%.
 
 ## Where the numbers come from
 Nothing here uses any tokens, and everything pauses while the widget is hidden or the screens are asleep. The app itself never reads your login tokens; it only runs the official CLIs. The one exception is the DeepSeek API key you enter yourself.
+
+If an account's numbers stay the same, it is checked less and less often, down to a third as often (at most 15 minutes apart), and goes back to normal as soon as they change. Network speed is measured every 2 seconds, or every 6 while there is little traffic.
 
 | Service | Source | Every |
 |---|---|---|

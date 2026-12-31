@@ -116,6 +116,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var dismissed = Date.distantPast
     var night = Night.load(), nightPreview = Date.distantPast
     var pending: Set<Account> = [], checked: [String: Date] = [:]
+    /// 숫자가 그대로였던 조회가 이어진 횟수
+    var unchanged: [String: Int] = [:]
     var logins: [Account: Process] = [:], expired: Set<Account> = []
     /// 마지막 조회가 실패한 이유. 메뉴에서 보여준다.
     var problems: [String: String] = [:]
@@ -200,10 +202,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func refreshStats() {
-        // 네트워크 측정은 외부 도구를 실행하므로, 쉬는 동안은 절반만 한다.
+        // 네트워크 측정은 외부 도구를 실행해 앱의 다른 일보다 무겁다. 오가는 것이 거의 없으면 6초에 한 번만 잰다.
         let items = Set(state.items.compactMap { $0 })
-        let now = Date(), network = now >= nextNetwork || nextNetwork > now + 4
-        if network { nextNetwork = now + (resting ? 3.9 : 1.9) }
+        let now = Date(), network = now >= nextNetwork || nextNetwork > now + 7
+        if network { nextNetwork = now + (state.stats.down + state.stats.up < 100_000 ? 5.9 : resting ? 3.9 : 1.9) }
         statsQueue.async {
             let s = self.sampler.sample(items, network: network)
             DispatchQueue.main.async { self.state.stats = s; self.state.mood.update(cpu: s.cpu); self.settings?.model.changed() }
@@ -213,12 +215,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 실패한 조회는 이전 값을 그대로 두고, 오래되면 화면에서 흐려진다.
     @objc func refreshUsage() { state.accounts.shown.forEach(refresh) }
 
-    /// 서비스마다 정한 간격이 지난 계정만. 실패했거나 로그인이 필요하면 간격과 상관없이 다시 본다.
+    /// 조회할 때마다 CLI가 CPU를 0.2~0.5초 쓴다. 숫자가 그대로인 계정은 간격을 2배, 3배로 늘리고, 바뀌면 바로 되돌린다.
+    /// 화면에서 흐려지기 전(간격의 5배)에는 반드시 다시 본다.
+    func interval(_ a: Account) -> TimeInterval {
+        min(a.kind.interval * Double(1 + min(2, unchanged[a.id, default: 0])), max(a.kind.interval, 900))
+    }
+
+    /// 간격이 지난 계정만. 실패했거나 로그인이 필요하면 3분마다 다시 본다.
     func refreshDue(_ now: Date = Date()) {
         for a in state.accounts.shown {
             let v = state.usage.values[a.id], fine = v != nil && v?.needsLogin == false && v?.missingCLI == false && state.usage.failures[a.id, default: 0] == 0
             let age = checked[a.id].map { now.timeIntervalSince($0) } ?? .infinity
-            if !fine || age < 0 || age >= a.kind.interval - 10 { refresh(a) }
+            if age < 0 || age >= (fine ? interval(a) : 180) - 10 { refresh(a) }
         }
     }
 
@@ -257,6 +265,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 self.problems[a.id] = nil
                 self.state.usage.failures[a.id] = 0
+                self.unchanged[a.id] = last?.limits.map(\.percent) == u.limits.map(\.percent) && last?.main?.limit.amount == u.main?.limit.amount ? self.unchanged[a.id, default: 0] + 1 : 0
                 self.state.usage.values[a.id] = u
                 // 터미널에서 다른 계정으로 바꾸면 이전 계정의 한도와 비교하지 않는다.
                 if let org = u.org, let old = last?.org, org != old { self.watcher.forget(a.id) }
@@ -286,7 +295,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    func refreshStatus() { state.status = sessions.read(dismissed: dismissed) }
+    func refreshStatus() {
+        let before = state.status.working
+        state.status = sessions.read(dismissed: dismissed)
+        // Claude Code가 일을 시작하면 Claude 계정은 다시 자주 본다.
+        if before == 0, state.status.working > 0 { state.accounts.of(.claude).forEach { unchanged[$0.id] = 0 } }
+    }
 
     func applicationWillTerminate(_ n: Notification) { logins.values.forEach { $0.terminate() } }
 
@@ -299,20 +313,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return true
         }
         if due(&nextStats, every: 2) { refreshStats() }
-        if due(&nextUsage, every: 180) { refreshDue(now) }
+        if due(&nextUsage, every: 60) { refreshDue(now) }
         guard window.isVisible else { return }
         if due(&nextStatus, every: 1) { refreshStatus(); refreshAfterReset(now) }
         state.now = now
         if view.needsLayout { view.layoutSubtreeIfNeeded() }
         if state.layout != view.fitted { state.layout = view.fitted }
         let s = shown
-        if s.calling {
+        if !s.crew.isEmpty {
+            // 바쁠수록 빨리 걷는다. 자리를 나눈 뒤라 한 마리일 때보다 천천히 움직인다.
+            let speed = 0.25 + s.stats.cpu * 2
+            if state.actors.isEmpty { state.actors[s.crew[0].id] = Crew.Actor(x: state.walkerX, left: false) } // 혼자 걷던 캐릭터가 첫 자리로 간다
+            state.pace += speed; state.stride += s.wantsAttention ? 0.3 : min(1, 0.25 + s.stats.cpu * 0.75)
+            state.actors = Crew.step(state.actors, Crew.places(s.crew, width: s.layout.width, pace: state.pace), speed: speed)
+        } else if s.calling {
             state.stride += 0.3
         } else if !s.asleep {
             // CPU가 바쁠수록 빨리 걷고, 다리도 그만큼 빨리 움직인다(초당 2~8번).
             state.walkerX += max(0.4 + s.stats.cpu * 5, s.wantsAttention ? 3 : 0)
             if state.walkerX > Double(s.layout.width) { state.walkerX = -16 }
             state.stride += min(1, 0.25 + s.stats.cpu * 0.75)
+        }
+        if s.crew.isEmpty, !state.actors.isEmpty {
+            // 하나만 남으면 그 자리에서 이어서 걷는다.
+            if let a = s.status.crew.first.flatMap({ state.actors[$0.id] }) { state.walkerX = a.x }
+            state.actors = [:]
         }
         view.shade = now < nightPreview ? 1 - night.brightness : night.shade(now)
         view.show(shown)

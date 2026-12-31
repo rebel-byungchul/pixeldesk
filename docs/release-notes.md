@@ -1,12 +1,8 @@
-The first version you can download, no build needed.
-
-- **Fits any monitor shape**: wide bars such as 1920x480, tall screens such as 480x1920, and 16:9 are now filled to the edge.
-- **Demo mode** (Settings > Widget): sample names and numbers for photos and videos.
-- **Open at login** now works for the downloaded app too. Move it to the Applications folder first.
-- Runs on macOS 13 or later, Apple silicon and Intel. Only macOS 27 on Apple silicon has been tried so far, so please report problems.
+- **One character per session**: run two or more Claude Code sessions at once and each gets its own character with its project name. It paces while it works, waves when it needs you and cheers when it is done. Turn on the speech bubbles in Settings > Character to use it.
+- **Lighter**: accounts whose numbers do not change are checked less often, and network speed is measured less often while there is little traffic.
 
 The app is not notarized by Apple. The first time, choose **Open Anyway** in System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/PixelDesk.app`.
 
 ---
 
-내려받아 바로 쓸 수 있는 첫 버전입니다. 가로형·세로형·16:9 모니터를 꽉 채우고, 사진 촬영용 데모 모드가 생겼습니다. 처음 열 때 macOS가 막으면 시스템 설정 > 개인정보 보호 및 보안에서 **그래도 열기**를 누르세요.
+Claude Code 작업을 둘 이상 함께 돌리면 작업마다 캐릭터가 하나씩 나옵니다. 일하는 동안은 왔다 갔다 하고, 승인이 필요하면 손을 흔들고, 끝나면 기뻐합니다. 설정 > 캐릭터에서 말풍선을 켜면 됩니다. 숫자가 그대로인 계정은 덜 자주 조회해 더 가벼워졌습니다.

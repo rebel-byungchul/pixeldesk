@@ -25,6 +25,11 @@ enum Demo {
         return o
     }
 
+    static func crew(_ states: Session.State...) -> SessionStatus {
+        let names = ["WEB-APP", "SERVER", "DOCS", "MOBILE", "INFRA", "BLOG", "GAME", "TOOLS"]
+        return SessionStatus(states.enumerated().map { Session(id: "demo-\($0)", state: $1, name: names[$0 % names.count], seat: $0) })
+    }
+
     /// 켜져 있는 계정의 종류와 수, 컴퓨터 상태, 캐릭터는 그대로 쓴다. 계정이 없으면 네 개를 보여준다.
     static func scene(_ real: SceneState) -> SceneState {
         var s = real, list = AccountList()
@@ -36,12 +41,12 @@ enum Demo {
         s.accounts = list; s.usage = Usage(); s.blink = [:]; s.status = SessionStatus(); s.celebrateUntil = .distantPast
         s.usage.orgs = orgs(list.all)
         for (i, a) in list.all.enumerated() { s.usage.values[a.id] = usage(a.kind, i, minute) }
-        // 20초 동안 걷기, 승인 대기, 완료, 축하를 한 번씩 보여준다.
+        // 20초 동안 작업 중, 승인 대기, 완료, 축하를 한 번씩 보여준다.
         switch Int(real.now.timeIntervalSinceReferenceDate) % 20 {
-        case 0..<8: s.status.working = 1
-        case 8..<12: s.status.waiting = 1; s.status.waitingNames = ["WEB-APP"]
-        case 12..<16: s.status.done = 1; s.status.doneNames = ["SERVER"]
-        default: s.celebrateUntil = .distantFuture
+        case 0..<8: s.status = crew(.working, .working, .working)
+        case 8..<12: s.status = crew(.working, .waiting, .working)
+        case 12..<16: s.status = crew(.done, .working, .working)
+        default: s.status = crew(.working, .working, .working); s.celebrateUntil = .distantFuture
         }
         return s
     }

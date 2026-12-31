@@ -16,6 +16,9 @@ struct SceneState {
     /// 화면 밖에 걸쳐 있으면 안으로 들어온 뒤에 잠든다.
     var asleep: Bool { mood.kind == .sleep && status == SessionStatus() && !celebrating && (8...Double(layout.width - 40)).contains(walkerX) }
     var status = SessionStatus()
+    /// 작업이 둘 이상일 때 나오는 캐릭터들과 지금 있는 자리, 걸어온 거리
+    var crew: [Session] { status.crew.count > 1 ? status.crew : [] }
+    var actors: [String: Crew.Actor] = [:], pace = 0.0
     var accounts = AccountList()
     var items = StatItem.chosen, twelveHour = UserDefaults.standard.bool(forKey: "twelveHour")
     /// 승인 대기나 완료를 알리는 중. 화면 안에 들어온 뒤에 멈춘다.
@@ -104,6 +107,11 @@ enum Scene {
     }
 
     private static func drawWalker(_ c: inout Canvas, _ s: SceneState) {
+        if !s.crew.isEmpty {
+            if s.celebrating { confetti(&c, s.now) }
+            Crew.draw(&c, s)
+            return
+        }
         let x = Int(s.walkerX), running = s.mood.kind == .run && !s.calling
         let hop = running || s.celebrating || (s.calling && s.walker == .cat)
         let y = hop && s.step % 2 == 1 ? 54 : 55

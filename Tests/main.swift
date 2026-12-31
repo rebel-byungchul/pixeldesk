@@ -249,6 +249,58 @@ do {
     check(inside, "fits wherever the mascot stands")
 }
 
+section("One character per session")
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), fm = FileManager.default
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    var seats: [String: Int] = [:]
+    func put(_ id: String, _ state: String) { try? "\(state)\n\(id)".write(to: dir.appendingPathComponent(id), atomically: true, encoding: .utf8); usleep(3000) }
+    func read(_ dismissed: Date = .distantPast) -> [String] { SessionStatus.read(now: Date(), dismissed: dismissed, dir: dir, seats: &seats).crew.map { "\($0.name)\($0.seat)" } }
+    put("a", "working"); put("b", "working"); check(read() == ["A0", "B1"], "in order of arrival")
+    put("a", "waiting"); put("c", "working"); check(read() == ["A0", "B1", "C2"], "a state change keeps the seat")
+    put("b", "done"); check(read(Date() + 1) == ["A0", "C2"], "a dismissed one leaves")
+    put("d", "working"); put("b", "working"); check(read() == ["A0", "B1", "C2", "D3"], "and returns to its own seat")
+    try? fm.removeItem(at: dir.appendingPathComponent("a")); _ = read(); put("e", "working"); check(read().first == "E0", "an ended session frees its seat")
+    try? fm.removeItem(at: dir)
+
+    check(Walker.allCases.allSatisfy { w in Crew.walker(0, chosen: w) == w && Set((0..<8).map { Crew.walker($0, chosen: w) }).count == 8 }, "your character first, then all the others")
+    // 모든 폭과 인원에서 화면을 벗어나거나 서로 겹치지 않는다.
+    var bad: [String] = [], unnamed: [String] = []
+    let long = "ABCDEFGHIJKLMN"
+    for width in [150, 160, 216, 240, 284, 426, 480, 493] { for n in 2...30 { for asking in [0, 1, n] {
+        let all = (0..<n).map { Session(id: "\($0)", state: $0 < asking ? .waiting : .working, name: long, seat: $0) }
+        for pace in [0.0, 13, 31, 47] {
+            let p = Crew.places(all, width: width, pace: pace)
+            let spans = p.map { (Int($0.target), Int($0.target) + 16 + ($0.tag.isEmpty ? 0 : 2 + Canvas.textWidth($0.tag) + ($0.session.state == .working ? 1 : 5))) }
+            if spans.contains(where: { $0.0 < 0 || $0.1 > width - 5 }) || zip(spans, spans.dropFirst()).contains(where: { $0.1 >= $1.0 }) { bad.append("\(width)/\(n)/\(asking)") }
+            if asking == 1, n <= 4, p.first(where: { $0.session.state == .waiting })?.tag.isEmpty != false { unnamed.append("\(width)/\(n)") }
+            if asking == 1, !p.contains(where: { $0.session.state == .waiting }) { unnamed.append("\(width)/\(n)") }
+        }
+    } } }
+    check(bad.isEmpty, "never off screen or overlapping \(Set(bad).sorted().prefix(5))")
+    check(unnamed.isEmpty, "the one that waits is always there, with its name \(Set(unnamed).sorted().prefix(5))")
+
+    var s = SceneState(); s.status = Demo.crew(.working); check(s.crew.isEmpty, "one session keeps the single mascot")
+    s.status = Demo.crew(.working, .waiting, .done)
+    check(s.crew.count == 3 && s.status.waitingNames == ["SERVER"] && s.status.doneNames == ["DOCS"] && !s.asleep, "two or more bring the crew")
+    var actors: [String: Crew.Actor] = [:], jump = 0.0
+    for i in 0..<400 {
+        let p = Crew.places(i < 200 ? s.crew : Demo.crew(.done, .working, .working, .waiting).crew, width: 240, pace: Double(i))
+        let next = Crew.step(actors, p, speed: 1)
+        for (k, a) in next { jump = max(jump, abs(a.x - (actors[k]?.x ?? -16))) }
+        actors = next
+    }
+    check(jump <= 4 && actors.count == 4 && actors.values.allSatisfy { $0.x >= 0 }, "they walk to their places, never jump")
+    let app = App(); apps.append(app); app.window.alphaValue = 0; app.nextStats = .distantFuture; app.nextUsage = .distantFuture; app.window.orderFrontRegardless()
+    func frame(_ s: SessionStatus) { app.state.status = s; app.nextStats = Date() + 3; app.nextUsage = Date() + 60; app.nextStatus = Date() + 1; app.frame() }
+    app.state.walkerX = 150; frame(Demo.crew(.working)); let alone = app.state.walkerX
+    frame(Demo.crew(.working, .working)); check(abs(app.state.actors["demo-0"]!.x - alone) <= 4, "the single mascot walks to its place")
+    for _ in 0..<80 { frame(Demo.crew(.working, .working)) }
+    let last = app.state.actors["demo-0"]!.x; frame(Demo.crew(.working)); check(app.state.actors.isEmpty && abs(app.state.walkerX - last) < 3, "and goes on from there when alone again")
+    app.timer?.invalidate(); app.window.orderOut(nil)
+    s.pace = 5; let one = Scene.walker(s); s.pace = 9; s.stride = 1; check(one != Scene.walker(s), "they move")
+}
+
 section("Even pixels")
 do {
     func fit(_ w: CGFloat, _ h: CGFloat, _ b: CGFloat) -> (Layout, CGRect) { PixelView.fit(CGSize(width: w, height: h), backing: b) }
@@ -652,6 +704,12 @@ do {
     app.pending = []; app.state.usage.values = ["a": AccountUsage(), "cursor": AccountUsage()]
     app.refreshDue(n + 180); check(app.pending.map(\.id) == ["a"], "monthly services less often")
     app.pending = []; app.state.usage.failures["cursor"] = 1; app.refreshDue(n + 200); check(app.pending.map(\.id).contains("cursor"), "a failure is retried soon")
+    let a = app.state.accounts.all[0], c = app.state.accounts.all[1]
+    app.pending = []; app.state.usage.failures = ["a": 1]; app.checked["a"] = n; app.refreshDue(n + 60); check(app.pending.isEmpty, "but not every minute")
+    app.state.usage.failures = [:]
+    app.unchanged = ["a": 1]; check(app.interval(a) == 360, "slower when nothing changed")
+    app.unchanged = ["a": 50, "cursor": 50]; check(app.interval(a) == 540 && app.interval(c) == 1800, "but only up to three times")
+    check(Account.Kind.allCases.allSatisfy { k in app.unchanged["x"] = 9; return app.interval(Account(kind: k, id: "x")) < k.interval * 5 }, "always checked before the value dims")
     app.queues.values.forEach { $0.resume() }
 }
 

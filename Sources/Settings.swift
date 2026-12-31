@@ -155,7 +155,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             case .general: c = NSHostingController(rootView: GeneralTab(m: model)); title = tr("General", "일반"); icon = "gearshape"; height = 600
             case .widget: c = NSHostingController(rootView: WidgetTab(m: model)); title = tr("Widget", "위젯"); icon = "menubar.dock.rectangle"; height = 520
             case .accounts: c = NSHostingController(rootView: AccountsTab(m: model)); title = tr("Accounts", "계정"); icon = "person.2"; height = 460
-            case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 390
+            case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 405
             case .about: c = NSHostingController(rootView: AboutTab()); title = tr("About", "정보"); icon = "info.circle"; height = 280
             }
             c.title = title; c.preferredContentSize = NSSize(width: width, height: height)
@@ -555,8 +555,8 @@ struct CharacterTab: View {
             Section {
                 Toggle(tr("Claude Code speech bubbles", "Claude Code 말풍선"), isOn: Binding(get: { m.bubbles }, set: m.setBubbles))
             } footer: {
-                Text(tr("Shows when Claude Code is waiting for you or has finished. Adds hooks to ~/.claude/settings.json and keeps your other settings.",
-                        "Claude Code가 답을 기다리거나 작업을 마치면 알려줍니다. ~/.claude/settings.json에 훅을 추가하며 다른 설정은 그대로 둡니다."))
+                Text(tr("Shows when Claude Code is waiting for you or has finished. With two or more sessions, each gets its own character. Adds hooks to ~/.claude/settings.json and keeps your other settings.",
+                        "Claude Code가 답을 기다리거나 작업을 마치면 알려줍니다. 작업이 둘 이상이면 작업마다 캐릭터가 나옵니다. ~/.claude/settings.json에 훅을 추가하며 다른 설정은 그대로 둡니다."))
                     .foregroundStyle(.secondary)
             }
         }

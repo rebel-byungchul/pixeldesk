@@ -27,17 +27,20 @@ struct SessionStatus: Equatable {
     var waiting = 0, done = 0, working = 0
     /// 기다리는 순서대로 프로젝트 폴더 이름. 모르거나 그릴 수 없는 이름은 "".
     var waitingNames: [String] = [], doneNames: [String] = []
+    /// 자리 순서대로 놓은 세션
+    var crew: [Session] = []
 
     /// 폴더가 그대로면 파일을 다시 읽지 않는다. 시간이 지나 사라지는 표시가 있어 10초마다는 읽는다.
     struct Cache {
         private var changed: Date?, readAt = Date.distantPast, dismissed = Date.distantPast, value = SessionStatus()
+        private var seats: [String: Int] = [:]
 
         mutating func read(now: Date = Date(), dismissed: Date, dir: URL = dir) -> SessionStatus {
             var st = stat()
             let m = stat(dir.path, &st) == 0 ? Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9) : nil
             if m == changed, dismissed == self.dismissed, (0..<10).contains(now.timeIntervalSince(readAt)) { return value }
             changed = m; readAt = now; self.dismissed = dismissed
-            value = SessionStatus.read(now: now, dismissed: dismissed, dir: dir)
+            value = SessionStatus.read(now: now, dismissed: dismissed, dir: dir, seats: &seats)
             return value
         }
     }
@@ -46,27 +49,33 @@ struct SessionStatus: Equatable {
 
     /// 비정상 종료된 세션이 남지 않도록 오래된 상태는 무시한다. dismissed 이전의 완료 표시는 숨긴다.
     static func read(now: Date = Date(), dismissed: Date = .distantPast, dir: URL = dir) -> SessionStatus {
-        var s = SessionStatus()
+        var seats: [String: Int] = [:]
+        return read(now: now, dismissed: dismissed, dir: dir, seats: &seats)
+    }
+
+    /// seats: 세션마다 정해 둔 자리. 파일이 남아 있는 동안 지키고, 새 세션은 가장 앞의 빈자리에 앉는다.
+    static func read(now: Date, dismissed: Date, dir: URL, seats: inout [String: Int]) -> SessionStatus {
+        var shown: [Session] = []
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey],
                                                                   options: .skipsHiddenFiles)) ?? []
-        var found: [(at: Date, state: String, name: String)] = []
+        var found: [(at: Date, id: String, state: String, name: String)] = []
         for f in files {
             guard let at = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                   let text = try? String(contentsOf: f, encoding: .utf8) else { continue }
             if now.timeIntervalSince(at) > 86400 { try? FileManager.default.removeItem(at: f); continue }
             // 첫 줄은 상태, 둘째 줄은 폴더 이름
             let lines = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-            found.append((at, lines[0], lines.count > 1 ? Label.drawable(lines[1]) ?? "" : ""))
+            found.append((at, f.lastPathComponent, lines[0], lines.count > 1 ? Label.drawable(lines[1]) ?? "" : ""))
         }
-        for (at, state, name) in found.sorted(by: { $0.at < $1.at }) {
-            let age = now.timeIntervalSince(at)
-            switch state {
-            case "waiting" where age < 7200: s.waiting += 1; s.waitingNames.append(name)
-            case "done" where age < 600 && at > dismissed: s.done += 1; s.doneNames.append(name)
-            case "working" where age < 1800: s.working += 1
-            default: break
-            }
+        let ids = Set(found.map(\.id))
+        seats = seats.filter { ids.contains($0.key) }
+        for (at, id, state, name) in found.sorted(by: { ($0.at, $0.id) < ($1.at, $1.id) }) {
+            let age = now.timeIntervalSince(at), state = Session.State(rawValue: state)
+            guard let state, state == .waiting && age < 7200 || state == .done && age < 600 && at > dismissed || state == .working && age < 1800 else { continue }
+            let taken = Set(seats.values), seat = seats[id] ?? (0...taken.count).first { !taken.contains($0) }!
+            seats[id] = seat
+            shown.append(Session(id: id, state: state, name: name, seat: seat))
         }
-        return s
+        return SessionStatus(shown)
     }
 }
