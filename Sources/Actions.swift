@@ -15,6 +15,7 @@ extension App {
         let m = NSMenu()
         m.addItem(withTitle: tr("Settings…", "설정…"), action: #selector(showSettings), keyEquivalent: ",").target = self
         m.addItem(withTitle: tr("Refresh Now", "지금 새로고침"), action: #selector(refreshUsage), keyEquivalent: "").target = self
+        if Handoff.on { m.addItem(handoffItem()) }
         m.addItem(.separator())
         m.addItem(withTitle: tr("Quit PixelDesk", "PixelDesk 종료"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         return m

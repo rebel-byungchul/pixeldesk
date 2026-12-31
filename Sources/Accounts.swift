@@ -77,29 +77,20 @@ struct Account: Hashable {
         return p
     }
 
-    static var opener = "/usr/bin/open"
-
     /// 터미널 창에서 로그인 명령을 실행하고, 그 명령이 끝날 때까지 기다리는 프로세스
     private func terminalLogin(_ tool: URL) -> Process {
-        func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let dir = supportDir.appendingPathComponent("login"), script = dir.appendingPathComponent("\(id).command"), done = dir.appendingPathComponent("\(id).done")
+        let q = Terminal.quote, done = supportDir.appendingPathComponent("login/\(id).done")
         let folder = kind.folderKey.flatMap { shared ? nil : "export \($0)=\(q(self.dir.path))\n" } ?? ""
-        let text = """
-        #!/bin/bash
-        clear
-        export PATH=\(q(CLI.path(for: tool))):"$PATH"
+        try? FileManager.default.removeItem(at: done)
+        let script = try? Terminal.write(id, tool: tool, """
         \(folder)cd \(q(workDir.path))
         \(([tool.path] + kind.login).map(q).joined(separator: " "))
         echo $? > \(q(done.path))
         echo; echo \(q(tr("PixelDesk: you can close this window.", "PixelDesk: 이 창은 닫아도 됩니다.")))
-        """
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try? FileManager.default.removeItem(at: done)
-        try? text.write(to: script, atomically: true, encoding: .utf8)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        """)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", #"rm -f "$3"; "$1" -a Terminal "$2" || exit 1; while [ ! -e "$3" ]; do sleep 1; done; rm -f "$2" "$3""#, "sh", Account.opener, script.path, done.path]
+        p.arguments = ["-c", #"rm -f "$3"; "$1" -a Terminal "$2" || exit 1; while [ ! -e "$3" ]; do sleep 1; done; rm -f "$2" "$3""#, "sh", Terminal.opener, script?.path ?? "", done.path]
         p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         return p
     }

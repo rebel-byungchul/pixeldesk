@@ -105,9 +105,10 @@ enum ClaudeUsageText {
 
 /// CLI를 서버로 띄워 JSON-RPC로 묻는다.
 enum RPC {
+    /// until: 답이 아니라 나중에 오는 이 알림을 기다려 그것을 돌려준다.
     /// 인사(first)를 나눈 뒤 methods를 묻고 같은 순서로 답을 돌려준다. framed: 줄바꿈 대신 Content-Length로 나누는 방식
     static func ask(_ a: Account, _ tool: URL, _ args: [String], first: (String, [String: Any]), then: String? = nil,
-                    _ methods: [String], framed: Bool = false, timeout: TimeInterval = 20) throws -> [[String: Any]] {
+                    _ methods: [String], params: [String: Any] = [:], until: String? = nil, framed: Bool = false, timeout: TimeInterval = 20) throws -> [[String: Any]] {
         let start = Date(), p = Process(), input = Pipe(), out = Pipe()
         p.executableURL = tool; p.arguments = args
         p.environment = a.env(tool); p.currentDirectoryURL = a.workDir
@@ -129,11 +130,14 @@ enum RPC {
             buf.append(chunk)
             while let message = next(&buf, framed) {
                 // method가 있으면 답이 아니라 서버가 보낸 알림이나 요청이다.
-                guard let j = try? JSONSerialization.jsonObject(with: message) as? [String: Any], j["method"] == nil, let id = j["id"] as? Int else { continue }
+                let j = (try? JSONSerialization.jsonObject(with: message)) as? [String: Any] ?? [:]
+                if let until, j["method"] as? String == until { return [j] }
+                guard j["method"] == nil, let id = j["id"] as? Int else { continue }
                 if id == 1 {
                     if let then { send(nil, then, nil) }
-                    for (i, m) in methods.enumerated() { send(i + 2, m, [:]) }
+                    for (i, m) in methods.enumerated() { send(i + 2, m, params) }
                 } else {
+                    if until != nil { if j["error"] != nil { throw Failure.format }; continue }
                     answers[id - 2] = j
                     if answers.count == methods.count { return methods.indices.compactMap { answers[$0] } }
                 }

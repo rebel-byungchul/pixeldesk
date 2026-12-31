@@ -129,7 +129,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         for t in Tab.allCases {
             let c: NSViewController, title: String, icon: String, height: CGFloat
             switch t {
-            case .general: c = NSHostingController(rootView: GeneralTab(m: model)); title = tr("General", "일반"); icon = "gearshape"; height = 500
+            case .general: c = NSHostingController(rootView: GeneralTab(m: model)); title = tr("General", "일반"); icon = "gearshape"; height = 600
             case .widget: c = NSHostingController(rootView: WidgetTab(m: model)); title = tr("Widget", "위젯"); icon = "menubar.dock.rectangle"; height = 460
             case .accounts: c = NSHostingController(rootView: AccountsTab(m: model)); title = tr("Accounts", "계정"); icon = "person.2"; height = 460
             case .character: c = NSHostingController(rootView: CharacterTab(m: model)); title = tr("Character", "캐릭터"); icon = "pawprint"; height = 390
@@ -240,6 +240,13 @@ struct GeneralTab: View {
                             "한도가 80%, 95%를 넘거나, 절반 넘게 쓴 한도가 초기화되면 macOS 알림을 보냅니다."))
                         .foregroundStyle(.secondary)
                 }
+            }
+            Section {
+                Toggle(tr("Continue conversations in another account (Beta)", "다른 계정에서 대화 이어서 하기 (베타)"), isOn: Binding(get: { Handoff.on }, set: m.app.setHandoff))
+            } footer: {
+                Text(tr("Adds a menu to the widget's right-click. Pick a recent Claude Code conversation and open a copy of it with another Claude account or in Codex. Nothing moves by itself.",
+                        "위젯의 오른쪽 클릭 메뉴에 추가됩니다. 최근 Claude Code 대화를 골라 복사본을 다른 Claude 계정이나 Codex에서 엽니다. 저절로 옮겨지는 일은 없습니다."))
+                    .foregroundStyle(.secondary)
             }
             Section {
                 TextField(tr("CLI folder", "CLI 폴더"), text: $m.cliPath, prompt: Text(tr("Found automatically", "자동으로 찾기")))

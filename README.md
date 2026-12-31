@@ -48,6 +48,13 @@ The app is in Korean on Korean systems and in English otherwise.
 - For the services after agy, the login runs in a Terminal window, because some of them show a code or ask a question.
 - Team accounts show the organization name and other accounts show the service name, such as `CLAUDE` or `CODEX`. If all organization names start with the same word, it is dropped (`Acme-North`, `Acme-South` → `NORTH`, `SOUTH`). Set **Name** in Settings to use a short name of your own (English letters and numbers).
 
+### Continue a conversation in another account (beta)
+When one account runs out, you can carry on with another. Turn it on in Settings > General, then right-click the widget > **Continue Conversation (Beta)**, pick a Claude Code conversation from the last 3 days and the account to use. A copy opens in Terminal; the original does not change.
+- Works from Claude Code to another Claude account or to Codex, using `claude --resume` and Codex's own session import. Not from Codex to Claude.
+- The whole conversation is sent to the chosen account, so check first if it belongs to another organization. A long one uses a noticeable part of that account's limit, because it is read again from the start.
+- Nothing moves by itself. In Codex, only what was said carries over reliably; Claude's settings do not.
+- Conversations continued in a separate Claude login are kept in that login's folder, and go to the Trash with it if you remove the account.
+
 ### What the screen means
 | Sign | Meaning |
 |---|---|

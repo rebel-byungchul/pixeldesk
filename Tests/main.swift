@@ -529,7 +529,7 @@ do {
 section("Login in a Terminal window")
 do {
     func wait(_ done: () -> Bool) { let end = Date() + 8; while !done(), Date() < end { RunLoop.main.run(until: Date() + 0.05) } }
-    tool("fake/open", "exec /bin/bash \"$3\" >/dev/null 2>&1"); Account.opener = home.appendingPathComponent("fake/open").path
+    tool("fake/open", "exec /bin/bash \"$3\" >/dev/null 2>&1"); Terminal.opener = home.appendingPathComponent("fake/open").path
     tool(".local/bin/mmx", """
     f="${MMX_CONFIG_DIR:-$HOME}/mmx-on"
     case "$*" in "auth login"*) touch "$f";; "auth status"*) [ -f "$f" ] || exit 3;; "auth logout") rm "$f";; *) echo '{"model_remains":[{"current_interval_remaining_percent":90}]}';; esac
@@ -540,6 +540,57 @@ do {
     check(app.state.usage.values[a.id]?.fiveHour?.percent == 10 && fm.fileExists(atPath: a.dir.path + "/mmx-on") && !fm.fileExists(atPath: home.path + "/mmx-on"), "separate login in its own folder")
     check(((try? fm.contentsOfDirectory(atPath: supportDir.path + "/login")) ?? []).isEmpty, "the script is cleaned up")
     app.removeNow(a)
+}
+
+section("Continuing a conversation")
+do {
+    let id = "11111111-2222-4333-8444-555555555555", dir = claudeHome.appendingPathComponent("projects/-w-my-app"), f = dir.appendingPathComponent(id + ".jsonl")
+    let folder = home.appendingPathComponent("my 'app").path
+    try! fm.createDirectory(at: dir, withIntermediateDirectories: true); try! fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    let cwd = String(decoding: try! JSONSerialization.data(withJSONObject: folder, options: [.fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self)
+    let body = """
+    {"type":"user","sessionId":"\(id)","cwd":\(cwd),"text":"\\"aiTitle\\":\\"fake\\""}
+    {"type":"ai-title","aiTitle":"Fix \\"login\\"","sessionId":"\(id)"}
+    {"type":"assistant","message":{"usage":{"input_tokens":3,"cache_creation_input_tokens":1000,"cache_read_input_tokens":41000,"output_tokens":9}}}
+
+    """
+    try! body.write(to: f, atomically: true, encoding: .utf8)
+    let own = Account(kind: .claude, id: "claude-7"), term = Account(kind: .claude, id: "claude"), codex = Account(kind: .codex, id: "codex")
+    let list = AccountList(all: [term, own, codex, Account(kind: .agy, id: "agy")])
+    let all = Conversation.recent(list.all); let c = all[0]
+    check(all.count == 1 && c.folder == folder && c.title == "Fix \"login\"" && c.tokens == 42003, "reads folder, title and length")
+    check(Conversation.recent(list.all, now: Date() + 4 * 86400).isEmpty, "old ones are left out")
+    check(Handoff.targets(c, list) == [own, codex], "offers other Claude accounts and Codex")
+
+    let ran = home.appendingPathComponent("ran").path
+    func text(_ p: String) -> String { (try? String(contentsOfFile: p, encoding: .utf8)) ?? "" }
+    func wait(_ done: () -> Bool) { let end = Date() + 8; while !done(), Date() < end { RunLoop.main.run(until: Date() + 0.05) } }
+    tool("fake/open", "exec /bin/bash \"$3\" >/dev/null 2>&1"); Terminal.opener = home.appendingPathComponent("fake/open").path
+    try? "{}".write(to: claudeHome.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
+    tool(".local/bin/claude", "{ pwd; echo \"$CLAUDE_CONFIG_DIR|$ANTHROPIC_API_KEY\"; echo \"$*\"; } > '\(ran)'")
+    setenv("ANTHROPIC_API_KEY", "x", 1)
+    let app = App(); apps.append(app); app.handOff(c, to: own); wait { text(ran).split(separator: "\n").count == 3 }
+    unsetenv("ANTHROPIC_API_KEY")
+    check(text(ran).replacingOccurrences(of: "/private/var/", with: "/var/").split(separator: "\n").map(String.init) == [folder, own.dir.path + "|", "--resume \(f.path.replacingOccurrences(of: "/private/var/", with: "/var/")) --fork-session --settings \(claudeHome.path)/settings.json"], "Claude opens a copy with the chosen account")
+
+    // 가짜 Codex: 넘겨받은 사본을 확인하고 새 대화 번호를 준다.
+    tool(".local/bin/codex", """
+    if [ "$1" = resume ]; then echo "$2" > '\(ran)'; exit; fi
+    read -r l; echo '{"id":1,"result":{}}'; read -r l; read -r l
+    p=$(echo "$l" | sed 's/.*"path":"\\([^"]*\\)".*/\\1/'); cp "$p" '\(ran).copy'; echo "$p" > '\(ran).path'
+    echo '{"id":2,"result":{"importId":"i"}}'
+    echo '{"method":"externalAgentConfig/import/completed","params":{"itemTypeResults":[{"itemType":"SESSIONS","successes":[{"target":"01a2-b"}],"failures":[]}]}}'; sleep 5
+    """)
+    app.handOff(c, to: codex); wait { text(ran) == "01a2-b\n" }
+    let copied = text(ran + ".path").trimmingCharacters(in: .whitespacesAndNewlines), newID = URL(fileURLWithPath: copied).deletingPathExtension().lastPathComponent
+    check(text(ran) == "01a2-b\n" && newID != id && text(ran + ".copy") == body.replacingOccurrences(of: id, with: newID), "Codex gets a renumbered copy and opens it")
+    check((try? fm.contentsOfDirectory(atPath: dir.path)) == [id + ".jsonl"] && text(f.path) == body, "the copy is removed and the original is untouched")
+    tool(".local/bin/codex", "read -r l; echo '{\"id\":1,\"result\":{}}'; read -r l; read -r l; echo '{\"id\":2,\"error\":{\"code\":-32601}}'; sleep 5")
+    check({ do { _ = try Handoff.importToCodex(c, codex, codex.cli!); return false } catch { return error as? Failure == .format } }(), "an old Codex gives a clear error")
+    app.setHandoff(true); check(app.contextMenu().items.count == 5, "in the menu only when turned on"); app.setHandoff(false)
+    let menu = NSMenu(); app.state.accounts = list; app.menuNeedsUpdate(menu)
+    check(menu.items.count == 1 && menu.items[0].submenu?.items.count == 2, "menu lists the conversation and accounts")
+    try? fm.removeItem(at: dir)
 }
 
 section("How often to check")
